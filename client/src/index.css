@@ -1,0 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { @apply bg-white font-sans text-slate-700 antialiased; }
+  h1, h2, h3 { @apply text-slate-900 tracking-tight; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-indigo-600; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
+
+/* The one orchestrated moment: the hero ticket "ticks" forward */
+@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(79,70,229,.35); } 100% { box-shadow: 0 0 0 12px rgba(79,70,229,0); } }
+.live-dot { animation: pulse-ring 1.8s ease-out infinite; }
