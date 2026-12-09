@@ -3,20 +3,37 @@ node_modules/
 
 # Environment variables & secrets (keep *.env.example templates)
 .env
-.env.local
-.env.*.local
+.env.*
 **/.env
+**/.env.*
+!*.env.example
 !**/.env.example
 
-# Build outputs
+# Build & coverage outputs
 dist/
 client/dist/
+coverage/
+.cache/
 
-# Logs & runtime files
+# Logs & temporary files
 *.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+*.tmp
+*.temp
+tmp/
+
+# Local database backups & exports (preserve server/schema.sql)
+*.dump
+*.bak
+*.backup
+*.sqlite
+*.sqlite3
+*.db
+backups/
+*backup*.sql
+*dump*.sql
 
 # OS & Editor files
 .DS_Store

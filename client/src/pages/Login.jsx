@@ -4,6 +4,7 @@ import AuthShell from '../components/AuthShell.jsx';
 import FormField from '../components/FormField.jsx';
 import RoleTabs from '../components/RoleTabs.jsx';
 import Button from '../components/Button.jsx';
+import { IconAlertTriangle, IconArrowRight } from '../components/Icons.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 
 export default function Login() {
@@ -37,22 +38,58 @@ export default function Login() {
 
   return (
     <AuthShell
+      badge="Workspace Access"
       title="Welcome back"
-      subtitle="Log in to your QueueLess account."
-      footer={<>New to QueueLess? <Link to="/register" className="font-semibold text-indigo-600 hover:underline">Create an account</Link></>}
+      subtitle="Sign in to manage queues, staff counters, and real-time traffic."
+      footer={
+        <>
+          New to QueueLess?{' '}
+          <Link to="/register" className="font-semibold text-indigo-600 hover:underline">
+            Create an account
+          </Link>
+        </>
+      }
     >
       <form onSubmit={onSubmit} className="space-y-5" noValidate>
         <RoleTabs value={role} onChange={setRole} />
+
         {(error || suspendedMessage) && (
-          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {error || suspendedMessage}
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs font-medium text-rose-700"
+          >
+            <IconAlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{error || suspendedMessage}</span>
           </div>
         )}
-        <FormField id="email" label="Email" type="email" autoComplete="email" placeholder="you@business.com" value={form.email} onChange={set} required />
-        <FormField id="password" label="Password" type="password" autoComplete="current-password" placeholder="Your password" value={form.password} onChange={set} required />
-        <Button type="submit" className="w-full" disabled={submitting}>{submitting ? 'Logging in…' : 'Log in'}</Button>
+
+        <FormField
+          id="email"
+          label="Email"
+          type="email"
+          autoComplete="email"
+          placeholder="you@business.com"
+          value={form.email}
+          onChange={set}
+          required
+        />
+        <FormField
+          id="password"
+          label="Password"
+          type="password"
+          autoComplete="current-password"
+          placeholder="Your password"
+          value={form.password}
+          onChange={set}
+          required
+        />
+        <Button type="submit" className="w-full" disabled={submitting}>
+          <span>{submitting ? 'Signing in…' : 'Sign in'}</span>
+          {!submitting && <IconArrowRight className="h-4 w-4" />}
+        </Button>
+
         {role === 'owner' && (
-          <div className="text-center">
+          <div className="pt-1 text-center">
             <Link to="/forgot-password" className="text-xs font-semibold text-indigo-600 hover:underline">
               Forgot Password?
             </Link>

@@ -7,17 +7,18 @@ const plansList = Object.values(PLANS).map((p) => ({
   price: p.price,
   description: p.description,
   featured: p.featured,
-  cta: p.id === 'free' ? 'Start Free' : `Choose ${p.name}`,
+  cta: p.id === 'free' ? 'Get Started Free' : `Choose ${p.name}`,
   features: p.features,
 }));
 
 export default function Pricing() {
   return (
-    <section id="pricing" className="bg-white py-20 sm:py-24">
-      <div className="mx-auto max-w-6xl px-4 sm:px-6">
+    <section id="pricing" className="border-t border-slate-200/70 bg-white py-20 sm:py-24">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6">
         <SectionHeading
-          title="Simple pricing that scales with you"
-          subtitle="Choose the plan that fits your business counters and customer volume."
+          eyebrow="Transparent PKR Pricing"
+          title="Simple plans that scale with your counters"
+          subtitle="Start free with instant setup—no credit card required. Upgrade anytime as your daily volume grows."
         />
         <div className="mt-14 grid items-stretch gap-6 md:grid-cols-3">
           {plansList.map((p) => (

@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import AuthShell from '../components/AuthShell.jsx';
 import FormField from '../components/FormField.jsx';
 import Button from '../components/Button.jsx';
+import { IconAlertTriangle, IconShield, IconLock } from '../components/Icons.jsx';
 import { useAdminAuth } from '../context/AdminAuthContext.jsx';
 
 export default function AdminLogin() {
@@ -34,8 +35,9 @@ export default function AdminLogin() {
 
   return (
     <AuthShell
+      badge="Restricted Portal"
       title="Platform Admin Portal"
-      subtitle="Sign in with an authorized administrator account."
+      subtitle="Sign in with an authorized platform administrator account."
       footer={
         <>
           Are you a business owner or staff member?{' '}
@@ -45,24 +47,18 @@ export default function AdminLogin() {
         </>
       }
     >
-      <div className="mb-5 flex items-center gap-2.5 rounded-xl border border-indigo-100 bg-indigo-50/70 px-3.5 py-2.5 text-xs text-indigo-800">
-        <svg className="h-4 w-4 shrink-0 text-indigo-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth="2"
-            d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-          />
-        </svg>
+      <div className="mb-5 flex items-center gap-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3.5 py-2.5 text-xs text-indigo-800">
+        <IconShield className="h-4 w-4 shrink-0 text-indigo-600" />
         <span className="font-semibold">
           Restricted access. Public admin registration is disabled.
         </span>
       </div>
 
-      <form onSubmit={onSubmit} className="space-y-5" noValidate>
+      <form onSubmit={onSubmit} className="space-y-4" noValidate>
         {error && (
-          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {error}
+          <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs font-medium text-rose-700">
+            <IconAlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{error}</span>
           </div>
         )}
         <FormField
@@ -85,8 +81,9 @@ export default function AdminLogin() {
           onChange={set}
           required
         />
-        <Button type="submit" className="w-full" disabled={submitting}>
-          {submitting ? 'Verifying…' : 'Sign in to Admin Panel'}
+        <Button type="submit" className="w-full mt-2" disabled={submitting}>
+          <IconLock className="h-4 w-4" />
+          <span>{submitting ? 'Verifying…' : 'Sign in to Admin Panel'}</span>
         </Button>
       </form>
     </AuthShell>

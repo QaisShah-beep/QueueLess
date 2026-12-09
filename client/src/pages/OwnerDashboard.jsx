@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 import { api } from '../api.js';
 import { getSocket } from '../socket.js';
 import Button from '../components/Button.jsx';
@@ -11,14 +12,72 @@ import UpgradeModal from '../components/UpgradeModal.jsx';
 import ReportsAnalytics from '../components/ReportsAnalytics.jsx';
 import StaffManagement from '../components/StaffManagement.jsx';
 import BranchManagement from '../components/BranchManagement.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import Tooltip from '../components/Tooltip.jsx';
+import { openCommandPalette } from '../components/CommandPalette.jsx';
+import { StatCardsSkeleton, CardGridSkeleton, TableRowsSkeleton } from '../components/Skeleton.jsx';
 import { calculateEstimatedWaitTime } from '../utils/waitTime.js';
 import { PLANS } from '../config/plans.js';
+import {
+  IconLayoutDashboard,
+  IconBuilding,
+  IconUsers,
+  IconMapPin,
+  IconBarChart,
+  IconCreditCard,
+  IconQrCode,
+  IconPlus,
+  IconSearch,
+  IconCheck,
+  IconCopy,
+  IconEdit,
+  IconTrash,
+  IconArrowLeft,
+  IconExternalLink,
+  IconClock,
+  IconZap,
+  IconMegaphone,
+  IconMenu,
+  IconX,
+  IconChevronDown,
+  IconAlertTriangle,
+  IconCheckCircle,
+} from '../components/Icons.jsx';
+
+// Fallback local check in case IconClipboard is absent
+const ListIcon = (p) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.85"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    className={p.className || 'h-4 w-4'}
+  >
+    <rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
+    <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+    <path d="M12 11h4" />
+    <path d="M12 16h4" />
+    <path d="M8 11h.01" />
+    <path d="M8 16h.01" />
+  </svg>
+);
 
 export default function OwnerDashboard() {
   const { user, refreshUser } = useAuth();
+  const toast = useToast();
+
   const [activeTab, setActiveTab] = useState('overview'); // 'overview', 'profile', 'staff', 'branches', 'analytics', 'subscription'
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [quickMenuOpen, setQuickMenuOpen] = useState(false);
+
   const [branches, setBranches] = useState([]);
   const [selectedBranchId, setSelectedBranchId] = useState('all');
+  const [queueFilterStatus, setQueueFilterStatus] = useState('all');
+  const [queueSearch, setQueueSearch] = useState('');
+
   const [stats, setStats] = useState({
     totalCustomers: 0,
     waitingCustomers: 0,
@@ -56,13 +115,22 @@ export default function OwnerDashboard() {
   const [isQueueModalOpen, setIsQueueModalOpen] = useState(false);
   const [editingQueue, setEditingQueue] = useState(null);
 
+  // Confirm Delete Dialog
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
   // QR Modal states
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [selectedQrQueue, setSelectedQrQueue] = useState(null);
 
-  // Selected Queue for detail drawer
+  // Selected Queue for detail drill-down
   const [selectedQueueDetails, setSelectedQueueDetails] = useState(null);
-  const [queueTokens, setQueueTokens] = useState({ waiting: [], serving: [], skipped: [], recentCompleted: [] });
+  const [queueTokens, setQueueTokens] = useState({
+    waiting: [],
+    serving: [],
+    skipped: [],
+    recentCompleted: [],
+  });
   const [detailsLoading, setDetailsLoading] = useState(false);
 
   // Profile Form state
@@ -80,7 +148,6 @@ export default function OwnerDashboard() {
 
   const [, setTick] = useState(0);
 
-  // Auto-decrement countdown ticker every minute/second
   useEffect(() => {
     const timer = setInterval(() => {
       setTick((t) => t + 1);
@@ -88,7 +155,6 @@ export default function OwnerDashboard() {
     return () => clearInterval(timer);
   }, []);
 
-  // Fetch stats, queues, and branches
   const loadDashboardData = useCallback(
     async (quiet = false, branchOverride = null) => {
       if (!quiet) setLoading(true);
@@ -117,7 +183,6 @@ export default function OwnerDashboard() {
     [selectedBranchId]
   );
 
-  // Fetch business profile
   const loadProfile = useCallback(async () => {
     try {
       const res = await api('/business/profile');
@@ -136,7 +201,6 @@ export default function OwnerDashboard() {
     }
   }, []);
 
-  // Load queue detailed tokens
   const loadQueueDetails = async (queueId) => {
     setDetailsLoading(true);
     try {
@@ -144,21 +208,19 @@ export default function OwnerDashboard() {
       setSelectedQueueDetails(res.queue);
       setQueueTokens(res.tokens || { waiting: [], serving: [], skipped: [], recentCompleted: [] });
     } catch (err) {
-      console.error('Error loading queue details:', err);
+      toast.error('Failed to load queue details', err.message);
     } finally {
       setDetailsLoading(false);
     }
   };
 
-  // Initial load & when branch filter changes
   useEffect(() => {
     loadDashboardData();
     loadProfile();
   }, [loadDashboardData, loadProfile]);
 
-  // Real-time Socket.IO synchronization
   useEffect(() => {
-    if (!user?.business?.id) return;
+    if (!user?.business?.id) return undefined;
     const socket = getSocket();
     const businessId = user.business.id;
 
@@ -196,7 +258,7 @@ export default function OwnerDashboard() {
     };
   }, [user, selectedBranchId, selectedQueueDetails, loadDashboardData, refreshUser]);
 
-  function handleNewQueueClick() {
+  const handleNewQueueClick = useCallback(() => {
     if (subscription.queueLimitReached) {
       setUpgradeLimitReason(
         `You have reached your limit of ${subscription.maxActiveQueues} active queues on the ${subscription.planName} plan. Upgrade to Pro (10 active queues) or Premium (20 active queues) to create more active queues.`
@@ -206,15 +268,36 @@ export default function OwnerDashboard() {
     }
     setEditingQueue(null);
     setIsQueueModalOpen(true);
-  }
+  }, [subscription.queueLimitReached, subscription.maxActiveQueues, subscription.planName]);
 
-  // Save or Create Queue
+  // Listen to Command Palette actions (Ctrl+K)
+  useEffect(() => {
+    const handleCommand = (e) => {
+      const { tab, action } = e.detail || {};
+      if (tab) {
+        setActiveTab(tab);
+        setSelectedQueueDetails(null);
+        setMobileNavOpen(false);
+      }
+      if (action === 'new-queue') {
+        handleNewQueueClick();
+      } else if (action === 'upgrade-modal') {
+        setUpgradeLimitReason('');
+        setIsUpgradeModalOpen(true);
+      }
+    };
+    window.addEventListener('queueless:owner-command', handleCommand);
+    return () => window.removeEventListener('queueless:owner-command', handleCommand);
+  }, [handleNewQueueClick]);
+
   async function handleSaveQueue(queueData) {
     try {
       if (editingQueue?.id) {
         await api(`/queues/${editingQueue.id}`, { method: 'PUT', body: queueData });
+        toast.success('Queue updated', `"${queueData.name}" changes saved.`);
       } else {
         await api('/queues', { method: 'POST', body: queueData });
+        toast.success('Queue created', `"${queueData.name}" is now live with a QR code.`);
       }
       await loadDashboardData(true);
     } catch (err) {
@@ -226,23 +309,24 @@ export default function OwnerDashboard() {
     }
   }
 
-  // Delete Queue
-  async function handleDeleteQueue(queueId, queueName) {
-    if (!window.confirm(`Are you sure you want to delete "${queueName}"? All associated tokens will be permanently removed.`)) {
-      return;
-    }
+  async function handleConfirmDeleteQueue() {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await api(`/queues/${queueId}`, { method: 'DELETE' });
-      if (selectedQueueDetails?.id === queueId) {
+      await api(`/queues/${deleteTarget.id}`, { method: 'DELETE' });
+      toast.success('Queue deleted', `"${deleteTarget.name}" has been removed.`);
+      if (selectedQueueDetails?.id === deleteTarget.id) {
         setSelectedQueueDetails(null);
       }
+      setDeleteTarget(null);
       await loadDashboardData(true);
     } catch (err) {
-      alert(err.message || 'Failed to delete queue');
+      toast.error('Failed to delete queue', err.message);
+    } finally {
+      setDeleting(false);
     }
   }
 
-  // Save Business Profile
   async function handleProfileSubmit(e) {
     e.preventDefault();
     setProfileLoading(true);
@@ -250,80 +334,184 @@ export default function OwnerDashboard() {
     try {
       await api('/business/profile', { method: 'PUT', body: profileForm });
       setProfileSaved(true);
+      toast.success('Profile updated', 'Customer-facing business details have been saved.');
       setTimeout(() => setProfileSaved(false), 3000);
     } catch (err) {
-      alert(err.message || 'Failed to update profile');
+      toast.error('Update failed', err.message || 'Failed to update profile.');
     } finally {
       setProfileLoading(false);
     }
   }
 
-  // Copy Business Code
   async function handleCopyCode() {
     if (!user?.business?.joinCode) return;
     try {
       await navigator.clipboard.writeText(user.business.joinCode);
       setCopiedCode(true);
+      toast.success('Staff code copied', 'Share this code with staff members to link them.');
       setTimeout(() => setCopiedCode(false), 2000);
     } catch {
       /* clipboard blocked */
     }
   }
 
+  const filteredQueues = useMemo(() => {
+    const q = queueSearch.trim().toLowerCase();
+    return queues.filter((item) => {
+      if (queueFilterStatus !== 'all' && item.status !== queueFilterStatus) return false;
+      if (q && !item.name.toLowerCase().includes(q) && !item.prefix.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [queues, queueFilterStatus, queueSearch]);
+
+  const navItems = [
+    { id: 'overview', label: 'Overview & Queues', Icon: IconLayoutDashboard },
+    { id: 'profile', label: 'Business Profile', Icon: IconBuilding },
+    { id: 'staff', label: 'Staff Management', Icon: IconUsers },
+    {
+      id: 'branches',
+      label: 'Branches',
+      Icon: IconMapPin,
+      badge: !subscription.multiBranch ? 'PREMIUM' : null,
+    },
+    {
+      id: 'analytics',
+      label: 'Reports & Analytics',
+      Icon: IconBarChart,
+      badge: subscription.plan === 'free' ? 'PRO' : null,
+    },
+    { id: 'subscription', label: 'Plan & Usage', Icon: IconCreditCard },
+  ];
+
+  const queueUsagePct = Math.min(
+    100,
+    Math.round((subscription.activeQueues / Math.max(1, subscription.maxActiveQueues)) * 100)
+  );
+  const tokenUsagePct = Math.min(
+    100,
+    Math.round((subscription.tokensUsedToday / Math.max(1, subscription.maxTokensPerDay)) * 100)
+  );
+
   return (
-    <div className="min-h-screen bg-slate-50/70 pb-16">
-      {/* Top Navbar */}
-      <div className="border-b border-slate-200/80 bg-white sticky top-16 z-40">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-50 font-black text-indigo-700">
-              {user?.business?.name?.charAt(0) || 'B'}
+    <div className="min-h-screen bg-[#F8FAFC] pb-16">
+      {/* Sticky Workspace Header */}
+      <div className="sticky top-16 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(!mobileNavOpen)}
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 lg:hidden"
+              aria-label="Toggle workspace navigation"
+            >
+              {mobileNavOpen ? <IconX className="h-4 w-4" /> : <IconMenu className="h-4 w-4" />}
+            </button>
+
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-indigo-600 to-blue-600 font-bold text-white shadow-xs">
+              {user?.business?.name?.charAt(0)?.toUpperCase() || 'B'}
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="text-base font-extrabold text-slate-900 leading-tight">
+                <h1 className="truncate text-sm font-extrabold text-slate-900 sm:text-base">
                   {user?.business?.name}
                 </h1>
-                <span className="rounded-md bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-700 uppercase">
+                <span className="hidden sm:inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-700">
                   {subscription.planName} Plan
                 </span>
               </div>
-              <p className="text-xs text-slate-500">Business Owner Portal</p>
+              <p className="text-[11px] text-slate-500 truncate">
+                Owner Portal · {user?.fullName}
+              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            {/* Command Palette Trigger */}
             <button
-              onClick={() => {
-                setUpgradeLimitReason('');
-                setIsUpgradeModalOpen(true);
-              }}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-1.5 text-xs font-bold text-indigo-700 shadow-sm transition hover:bg-indigo-600 hover:text-white"
+              type="button"
+              onClick={openCommandPalette}
+              className="hidden md:inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-1.5 text-xs font-medium text-slate-500 transition hover:border-slate-300 hover:bg-white hover:text-slate-800"
             >
-              <span>{subscription.planName} Plan</span>
-              <span className="text-[10px] underline">Upgrade</span>
+              <IconSearch className="h-3.5 w-3.5 text-slate-400" />
+              <span>Commands</span>
+              <kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
+                Ctrl K
+              </kbd>
             </button>
+
+            {/* Quick Actions Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setQuickMenuOpen(!quickMenuOpen)}
+                onBlur={() => setTimeout(() => setQuickMenuOpen(false), 180)}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
+              >
+                <IconZap className="h-3.5 w-3.5 text-indigo-600" />
+                <span>Quick Actions</span>
+                <IconChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              </button>
+
+              {quickMenuOpen && (
+                <div className="absolute right-0 mt-2 w-52 overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-modal animate-modal z-50">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickMenuOpen(false);
+                      handleNewQueueClick();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
+                  >
+                    <IconPlus className="h-3.5 w-3.5" />
+                    <span>Create New Queue</span>
+                  </button>
+                  <Link
+                    to="/staff"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
+                  >
+                    <IconMegaphone className="h-3.5 w-3.5" />
+                    <span>Open Staff Console</span>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickMenuOpen(false);
+                      handleCopyCode();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
+                  >
+                    <IconCopy className="h-3.5 w-3.5" />
+                    <span>Copy Staff Join Code</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickMenuOpen(false);
+                      setUpgradeLimitReason('');
+                      setIsUpgradeModalOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
+                  >
+                    <IconCreditCard className="h-3.5 w-3.5" />
+                    <span>Upgrade / Switch Plan</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             <Link
               to="/staff"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-indigo-300 hover:text-indigo-600"
+              className="hidden lg:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-indigo-200 hover:text-indigo-600"
             >
-              <svg className="h-4 w-4 text-indigo-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122" />
-              </svg>
-              <span>Open Staff Console</span>
+              <IconMegaphone className="h-3.5 w-3.5 text-indigo-600" />
+              <span>Staff Console</span>
             </Link>
 
-            <Button
-              variant="primary"
-              size="md"
-              onClick={handleNewQueueClick}
-              className="text-xs !py-2 !px-3.5"
-            >
-              <svg className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4" />
-              </svg>
-              New Queue
+            <Button variant="primary" size="sm" onClick={handleNewQueueClick}>
+              <IconPlus className="h-3.5 w-3.5" />
+              <span>New Queue</span>
             </Button>
           </div>
         </div>
@@ -331,145 +519,83 @@ export default function OwnerDashboard() {
 
       <div className="mx-auto max-w-7xl px-4 pt-6 sm:px-6">
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Sidebar Navigation */}
-          <aside className="lg:col-span-3">
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-3 shadow-card">
-              <nav className="space-y-1">
-                <button
-                  onClick={() => {
-                    setActiveTab('overview');
-                    setSelectedQueueDetails(null);
-                  }}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                    activeTab === 'overview' && !selectedQueueDetails
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
-                  </svg>
-                  <span>Overview & Queues</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setActiveTab('profile');
-                    setSelectedQueueDetails(null);
-                  }}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                    activeTab === 'profile'
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                  </svg>
-                  <span>Business Profile</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setActiveTab('staff');
-                    setSelectedQueueDetails(null);
-                  }}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                    activeTab === 'staff'
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
-                  </svg>
-                  <span>Staff Management</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setActiveTab('branches');
-                    setSelectedQueueDetails(null);
-                  }}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                    activeTab === 'branches'
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-                  </svg>
-                  <div className="flex items-center justify-between w-full">
-                    <span>Branches</span>
-                    {!subscription.multiBranch && (
-                      <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded font-bold">
-                        PREMIUM
-                      </span>
-                    )}
-                  </div>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setActiveTab('analytics');
-                    setSelectedQueueDetails(null);
-                  }}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                    activeTab === 'analytics'
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                  </svg>
-                  <div className="flex items-center justify-between w-full">
-                    <span>Reports & Analytics</span>
-                    {subscription.plan === 'free' && (
-                      <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded font-bold">PRO</span>
-                    )}
-                  </div>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setActiveTab('subscription');
-                    setSelectedQueueDetails(null);
-                  }}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                    activeTab === 'subscription'
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
-                  </svg>
-                  <span>Plan & Usage</span>
-                </button>
+          {/* Collapsible Mobile Drawer + Desktop Sticky Sidebar */}
+          <aside className={`lg:col-span-3 ${mobileNavOpen ? 'block animate-fade-up' : 'hidden lg:block'}`}>
+            <div className="sticky top-36 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-card">
+              <div className="px-3 pb-2 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Workspace Navigation
+              </div>
+              <nav className="space-y-1" aria-label="Owner dashboard navigation">
+                {navItems.map(({ id, label, Icon, badge }) => {
+                  const isActive =
+                    id === 'overview' ? activeTab === 'overview' && !selectedQueueDetails : activeTab === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(id);
+                        setSelectedQueueDetails(null);
+                        setMobileNavOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
+                        isActive
+                          ? 'bg-indigo-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{label}</span>
+                      </div>
+                      {badge && (
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                            isActive
+                              ? 'bg-white/20 text-white'
+                              : 'bg-amber-100/90 text-amber-800'
+                          }`}
+                        >
+                          {badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </nav>
 
-              {/* Business Join Code Snippet */}
+              {/* Mobile quick link to Staff Console */}
+              <div className="mt-3 border-t border-slate-100 pt-3 lg:hidden">
+                <Link
+                  to="/staff"
+                  className="flex w-full items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <IconMegaphone className="h-4 w-4 text-indigo-600" />
+                  <span>Open Staff Console</span>
+                </Link>
+              </div>
+
+              {/* Staff Business Join Code Card */}
               {user?.business?.joinCode && (
-                <div className="mt-6 rounded-xl border border-indigo-100 bg-indigo-50/70 p-3.5">
+                <div className="mt-5 rounded-xl border border-indigo-200/70 bg-indigo-50/60 p-3.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-800">
-                      Staff Business Code
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-800">
+                      Staff Join Code
                     </span>
                     <button
+                      type="button"
                       onClick={handleCopyCode}
-                      className="text-xs font-bold text-indigo-600 hover:underline"
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 hover:underline"
                     >
-                      {copiedCode ? 'Copied!' : 'Copy'}
+                      {copiedCode ? <IconCheck className="h-3 w-3" /> : <IconCopy className="h-3 w-3" />}
+                      <span>{copiedCode ? 'Copied' : 'Copy'}</span>
                     </button>
                   </div>
-                  <div className="mt-1 font-mono text-base font-extrabold tracking-widest text-indigo-950">
+                  <div className="mt-1.5 font-mono text-base font-extrabold tracking-widest text-indigo-950">
                     {user.business.joinCode}
                   </div>
-                  <p className="mt-1 text-[11px] text-indigo-700">
-                    Share with your staff so they can register and serve your counters.
+                  <p className="mt-1 text-[11px] leading-snug text-indigo-700/80">
+                    Staff enter this code on registration to link to your counters.
                   </p>
                 </div>
               )}
@@ -477,42 +603,36 @@ export default function OwnerDashboard() {
           </aside>
 
           {/* Main Content Area */}
-          <main className="lg:col-span-9 space-y-6">
+          <main className="lg:col-span-9 space-y-6 animate-fade-up">
             {error && (
-              <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                {error}
+              <div className="flex items-center gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs font-medium text-rose-700">
+                <IconAlertTriangle className="h-4 w-4 shrink-0" />
+                <span>{error}</span>
               </div>
             )}
 
             {/* TAB: OVERVIEW & QUEUES */}
             {activeTab === 'overview' && !selectedQueueDetails && (
               <>
-                {/* Current Plan & Daily Usage Card */}
-                <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-card">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-                    <div className="flex items-center gap-3">
-                      <div className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-50 font-black text-indigo-700">
-                        ⚡
+                {/* Welcome & Subscription Quota Strip */}
+                <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-card sm:p-6">
+                  <div className="flex flex-col justify-between gap-4 border-b border-slate-100 pb-5 sm:flex-row sm:items-center">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                          Live Workspace
+                        </span>
+                        <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
+                          {subscription.planName} · {subscription.planPrice}/mo
+                        </span>
                       </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="font-extrabold text-slate-900 text-base">
-                            {subscription.planName} Plan ({subscription.planPrice}/month)
-                          </h3>
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${
-                              subscription.status && subscription.status !== 'active'
-                                ? 'bg-amber-50 border-amber-200 text-amber-800'
-                                : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                            }`}
-                          >
-                            {subscription.status || 'Active'}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-500">
-                          {subscription.maxActiveQueues} active queues · {subscription.maxTokensPerDay} tokens / day (Resets at 12:00 AM PKT)
-                        </p>
-                      </div>
+                      <h2 className="mt-2 text-lg font-extrabold text-slate-900 sm:text-xl">
+                        Welcome back, {user?.fullName?.split(' ')[0]}
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {subscription.maxActiveQueues} active queue slots · {subscription.maxTokensPerDay} tokens/day (resets at 12:00 AM PKT)
+                      </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -521,7 +641,7 @@ export default function OwnerDashboard() {
                           aria-label="Filter dashboard by branch"
                           value={selectedBranchId}
                           onChange={(e) => setSelectedBranchId(e.target.value)}
-                          className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none"
+                          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
                         >
                           <option value="all">All Branches ({branches.length})</option>
                           {branches.map((b) => (
@@ -534,292 +654,323 @@ export default function OwnerDashboard() {
 
                       <Button
                         variant="secondary"
-                        size="md"
+                        size="sm"
                         onClick={() => {
                           setUpgradeLimitReason('');
                           setIsUpgradeModalOpen(true);
                         }}
-                        className="text-xs !py-1.5 !px-3 shrink-0"
                       >
-                        Upgrade / Change Plan →
+                        Upgrade / Plan
                       </Button>
                     </div>
                   </div>
 
-                  {/* Usage Bars */}
-                  <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="rounded-xl bg-slate-50/80 p-3.5 border border-slate-200/70">
-                      <div className="flex justify-between items-center text-xs mb-1.5">
+                  {/* Quota Usage Progress Bars */}
+                  <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="rounded-xl border border-slate-200/70 bg-slate-50/70 p-4">
+                      <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-slate-600">Active Queues</span>
-                        <span className="font-bold text-slate-900">
-                          {subscription.activeQueues} / {subscription.maxActiveQueues} Active
+                        <span className="font-mono font-bold text-slate-900 tabular-nums">
+                          {subscription.activeQueues} / {subscription.maxActiveQueues}
                         </span>
                       </div>
-                      <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+                      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
                         <div
                           className={`h-full rounded-full transition-all duration-500 ${
                             subscription.queueLimitReached ? 'bg-amber-500' : 'bg-indigo-600'
                           }`}
-                          style={{
-                            width: `${Math.min(100, Math.round((subscription.activeQueues / subscription.maxActiveQueues) * 100))}%`,
-                          }}
+                          style={{ width: `${queueUsagePct}%` }}
                         />
                       </div>
-                      <div className="mt-1.5 flex justify-between items-center text-[11px]">
+                      <div className="mt-2 flex items-center justify-between text-[11px]">
                         <span className="text-slate-500">{subscription.currentQueues} total created</span>
                         {subscription.queueLimitReached ? (
-                          <span className="text-amber-700 font-bold">Limit reached</span>
+                          <span className="font-bold text-amber-700">Limit reached</span>
                         ) : (
-                          <span className="text-emerald-700 font-semibold">{subscription.maxActiveQueues - subscription.activeQueues} available</span>
+                          <span className="font-semibold text-emerald-700">
+                            {subscription.maxActiveQueues - subscription.activeQueues} slots left
+                          </span>
                         )}
                       </div>
                     </div>
 
-                    <div className="rounded-xl bg-slate-50/80 p-3.5 border border-slate-200/70">
-                      <div className="flex justify-between items-center text-xs mb-1.5">
-                        <span className="font-semibold text-slate-600">Tokens Used Today</span>
-                        <span className="font-bold text-slate-900">
-                          {subscription.tokensUsedToday} / {subscription.maxTokensPerDay} Tokens
+                    <div className="rounded-xl border border-slate-200/70 bg-slate-50/70 p-4">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-slate-600">Daily Tokens (PKT)</span>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums">
+                          {subscription.tokensUsedToday} / {subscription.maxTokensPerDay}
                         </span>
                       </div>
-                      <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+                      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
                         <div
                           className={`h-full rounded-full transition-all duration-500 ${
-                            subscription.tokenLimitReached ? 'bg-rose-500' : 'bg-indigo-600'
+                            subscription.tokenLimitReached ? 'bg-rose-500' : 'bg-blue-600'
                           }`}
-                          style={{
-                            width: `${Math.min(100, Math.round((subscription.tokensUsedToday / subscription.maxTokensPerDay) * 100))}%`,
-                          }}
+                          style={{ width: `${tokenUsagePct}%` }}
                         />
                       </div>
-                      <div className="mt-1.5 flex justify-between items-center text-[11px]">
-                        <span className="text-slate-500">Resets at 12:00 AM PKT</span>
+                      <div className="mt-2 flex items-center justify-between text-[11px]">
+                        <span className="text-slate-500">Resets 12:00 AM PKT</span>
                         {subscription.tokenLimitReached ? (
-                          <span className="text-rose-600 font-bold">Daily limit reached</span>
+                          <span className="font-bold text-rose-600">Daily limit reached</span>
                         ) : (
-                          <span className="text-emerald-700 font-bold">{subscription.tokensRemainingToday} remaining today</span>
+                          <span className="font-semibold text-emerald-700">
+                            {subscription.tokensRemainingToday} remaining
+                          </span>
                         )}
                       </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Statistics Row */}
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-card">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        Total Customers
-                      </span>
-                      <div className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-50 text-indigo-600">
-                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-                        </svg>
+                {/* KPI Statistics Row */}
+                {loading ? (
+                  <StatCardsSkeleton count={3} />
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div className="group rounded-2xl border border-slate-200/90 bg-white p-5 shadow-card transition duration-200 hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-lift">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Total Customers
+                        </span>
+                        <span className="grid h-8 w-8 place-items-center rounded-xl bg-indigo-50 text-indigo-600">
+                          <IconUsers className="h-4 w-4" />
+                        </span>
                       </div>
-                    </div>
-                    <div className="mt-3 text-3xl font-black text-slate-900">
-                      {stats.totalCustomers}
-                    </div>
-                    <p className="mt-1 text-xs text-slate-500">All registered queue tokens</p>
-                  </div>
-
-                  <div className="rounded-2xl border border-amber-200/80 bg-gradient-to-br from-amber-50/50 to-white p-5 shadow-card">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-amber-700">
-                        Waiting Customers
-                      </span>
-                      <div className="grid h-8 w-8 place-items-center rounded-lg bg-amber-100 text-amber-700">
-                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
+                      <div className="mt-3 font-mono text-3xl font-extrabold text-slate-900 tabular-nums">
+                        {stats.totalCustomers}
                       </div>
+                      <p className="mt-1 text-xs text-slate-500">All-time tokens issued</p>
                     </div>
-                    <div className="mt-3 text-3xl font-black text-amber-900">
-                      {stats.waitingCustomers}
-                    </div>
-                    <p className="mt-1 text-xs text-amber-700">Currently in line across queues</p>
-                  </div>
 
-                  <div className="rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/50 to-white p-5 shadow-card">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-                        Completed Today
-                      </span>
-                      <div className="grid h-8 w-8 place-items-center rounded-lg bg-emerald-100 text-emerald-700">
-                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" />
-                        </svg>
+                    <div className="group rounded-2xl border border-slate-200/90 bg-white p-5 shadow-card transition duration-200 hover:-translate-y-0.5 hover:border-amber-200 hover:shadow-lift">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Waiting in Line
+                        </span>
+                        <span className="grid h-8 w-8 place-items-center rounded-xl bg-amber-50 text-amber-600">
+                          <IconClock className="h-4 w-4" />
+                        </span>
                       </div>
+                      <div className="mt-3 font-mono text-3xl font-extrabold text-amber-600 tabular-nums">
+                        {stats.waitingCustomers}
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500">Active customers waiting now</p>
                     </div>
-                    <div className="mt-3 text-3xl font-black text-emerald-900">
-                      {stats.completedToday}
-                    </div>
-                    <p className="mt-1 text-xs text-emerald-700">Successfully served today</p>
-                  </div>
-                </div>
 
-                {/* Queues Section */}
-                <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-card">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                    <div className="group rounded-2xl border border-slate-200/90 bg-white p-5 shadow-card transition duration-200 hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-lift">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Served Today
+                        </span>
+                        <span className="grid h-8 w-8 place-items-center rounded-xl bg-emerald-50 text-emerald-600">
+                          <IconCheckCircle className="h-4 w-4" />
+                        </span>
+                      </div>
+                      <div className="mt-3 font-mono text-3xl font-extrabold text-emerald-600 tabular-nums">
+                        {stats.completedToday}
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500">Completed visits today (PKT)</p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Queues Grid Card */}
+                <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-card sm:p-6">
+                  <div className="flex flex-col justify-between gap-4 border-b border-slate-100 pb-4 sm:flex-row sm:items-center">
                     <div>
-                      <h2 className="text-lg font-bold text-slate-900">Active Business Queues</h2>
+                      <h2 className="text-base font-extrabold text-slate-900 sm:text-lg">
+                        Business Queues
+                      </h2>
                       <p className="text-xs text-slate-500">
-                        Manage your counters, token prefixes, and customer QR check-ins.
+                        Manage counter queues, printable QR codes, and live customer status.
                       </p>
                     </div>
 
-                    <Button
-                      variant="primary"
-                      size="md"
-                      onClick={handleNewQueueClick}
-                      className="text-xs shrink-0"
-                    >
-                      <svg className="h-4 w-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4" />
-                      </svg>
-                      Create Queue
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {/* Search queues */}
+                      <div className="relative">
+                        <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="text"
+                          value={queueSearch}
+                          onChange={(e) => setQueueSearch(e.target.value)}
+                          placeholder="Filter queues…"
+                          className="w-40 rounded-xl border border-slate-200 bg-slate-50/70 py-1.5 pl-8 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                        />
+                      </div>
+
+                      {/* Status Filter Pills */}
+                      <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
+                        {['all', 'active', 'paused', 'closed'].map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => setQueueFilterStatus(st)}
+                            className={`rounded-lg px-2.5 py-1 capitalize transition ${
+                              queueFilterStatus === st
+                                ? 'bg-white text-indigo-700 shadow-xs'
+                                : 'text-slate-500 hover:text-slate-900'
+                            }`}
+                          >
+                            {st}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
 
                   {loading ? (
-                    <div className="py-12 text-center text-sm text-slate-400">Loading queues…</div>
+                    <div className="mt-6">
+                      <CardGridSkeleton count={4} />
+                    </div>
                   ) : queues.length === 0 ? (
-                    <div className="py-14 text-center">
-                      <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-indigo-50 text-indigo-600 mb-3">
-                        <svg className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-                        </svg>
+                    <div className="py-16 text-center">
+                      <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl border border-indigo-100 bg-indigo-50 text-indigo-600">
+                        <IconQrCode className="h-7 w-7" />
                       </div>
-                      <h3 className="text-base font-bold text-slate-900">No queues yet</h3>
-                      <p className="mt-1 text-xs text-slate-500 max-w-sm mx-auto">
-                        Create your first queue to generate a QR code for your counter and let customers join digitally.
+                      <h3 className="mt-4 text-base font-bold text-slate-900">No queues created yet</h3>
+                      <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-slate-500">
+                        Create your first counter queue to generate a printable QR code and let customers join digitally from their phone.
                       </p>
-                      <Button
-                        variant="primary"
-                        onClick={handleNewQueueClick}
-                        className="mt-4 text-xs"
-                      >
-                        Create Your First Queue
+                      <Button variant="primary" size="sm" onClick={handleNewQueueClick} className="mt-5">
+                        <IconPlus className="h-3.5 w-3.5" />
+                        <span>Create Your First Queue</span>
                       </Button>
+                    </div>
+                  ) : filteredQueues.length === 0 ? (
+                    <div className="py-12 text-center">
+                      <p className="text-sm font-semibold text-slate-700">No queues match your filter</p>
+                      <p className="mt-1 text-xs text-slate-500">Try clearing the search or status filter.</p>
                     </div>
                   ) : (
                     <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
-                      {queues.map((q) => (
-                        <div
-                          key={q.id}
-                          className="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-5 shadow-sm transition hover:border-indigo-200 hover:shadow-md"
-                        >
-                          <div>
-                            <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <h3 className="font-extrabold text-slate-900 text-base">{q.name}</h3>
-                                  <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">
-                                    {q.prefix}
-                                  </span>
-                                  {q.branchName && (subscription.multiBranch || branches.length > 1) && (
-                                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
-                                      {q.branchName}
+                      {filteredQueues.map((q) => {
+                        const statusStyles =
+                          q.status === 'active'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : q.status === 'paused'
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            : 'bg-slate-100 text-slate-600 border-slate-200';
+                        const dotColor =
+                          q.status === 'active'
+                            ? 'bg-emerald-500'
+                            : q.status === 'paused'
+                            ? 'bg-amber-500'
+                            : 'bg-slate-400';
+
+                        return (
+                          <div
+                            key={q.id}
+                            className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-card"
+                          >
+                            <div>
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <h3 className="truncate text-base font-bold text-slate-900">
+                                      {q.name}
+                                    </h3>
+                                    <span className="rounded-md border border-indigo-200/70 bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-700">
+                                      {q.prefix}
                                     </span>
-                                  )}
+                                    {q.branchName && (subscription.multiBranch || branches.length > 1) && (
+                                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                                        {q.branchName}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="mt-1 truncate text-xs text-slate-500">
+                                    {q.description || `Estimated ~${q.avgServiceTime} mins per customer`}
+                                  </p>
                                 </div>
-                                <p className="mt-0.5 text-xs text-slate-500 line-clamp-1">
-                                  {q.description || `~${q.avgServiceTime} mins per person`}
-                                </p>
+
+                                <span
+                                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold capitalize ${statusStyles}`}
+                                >
+                                  <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
+                                  {q.status}
+                                </span>
                               </div>
 
-                              <span
-                                className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold capitalize ${
-                                  q.status === 'active'
-                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                    : q.status === 'paused'
-                                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                                    : 'bg-slate-100 text-slate-600 border border-slate-200'
-                                }`}
-                              >
-                                {q.status}
-                              </span>
+                              {/* Live Telemetry Strip */}
+                              <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-slate-100 bg-slate-50/70 p-3 text-center">
+                                <div>
+                                  <div className="text-[11px] font-medium text-slate-500">Waiting</div>
+                                  <div className="mt-0.5 font-mono text-lg font-extrabold text-amber-600 tabular-nums">
+                                    {q.waitingCount}
+                                  </div>
+                                </div>
+                                <div className="border-x border-slate-200/70">
+                                  <div className="text-[11px] font-medium text-slate-500">Serving</div>
+                                  <div className="mt-0.5 font-mono text-lg font-extrabold text-indigo-600 tabular-nums">
+                                    {q.currentServingToken || '—'}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[11px] font-medium text-slate-500">Done Today</div>
+                                  <div className="mt-0.5 font-mono text-lg font-extrabold text-emerald-600 tabular-nums">
+                                    {q.completedToday}
+                                  </div>
+                                </div>
+                              </div>
                             </div>
 
-                            {/* Live metrics pill row */}
-                            <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-center">
-                              <div>
-                                <div className="text-xs text-slate-500 font-medium">Waiting</div>
-                                <div className="text-base font-black text-amber-600">
-                                  {q.waitingCount}
-                                </div>
+                            {/* Actions Bar */}
+                            <div className="mt-5 flex items-center justify-between gap-2 border-t border-slate-100 pt-3.5">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedQrQueue(q);
+                                    setIsQrModalOpen(true);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-600 hover:text-white"
+                                >
+                                  <IconQrCode className="h-3.5 w-3.5" />
+                                  <span>QR Code</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => loadQueueDetails(q.id)}
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
+                                >
+                                  <ListIcon className="h-3.5 w-3.5 text-slate-500" />
+                                  <span>Details</span>
+                                </button>
                               </div>
-                              <div>
-                                <div className="text-xs text-slate-500 font-medium">Serving</div>
-                                <div className="text-base font-black text-indigo-600">
-                                  {q.currentServingToken || '—'}
-                                </div>
+
+                              <div className="flex items-center gap-1">
+                                <Tooltip label="Edit queue settings">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingQueue(q);
+                                      setIsQueueModalOpen(true);
+                                    }}
+                                    className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                                    aria-label={`Edit ${q.name}`}
+                                  >
+                                    <IconEdit className="h-4 w-4" />
+                                  </button>
+                                </Tooltip>
+
+                                <Tooltip label="Delete queue">
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteTarget({ id: q.id, name: q.name })}
+                                    className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                                    aria-label={`Delete ${q.name}`}
+                                  >
+                                    <IconTrash className="h-4 w-4" />
+                                  </button>
+                                </Tooltip>
                               </div>
-                              <div>
-                                <div className="text-xs text-slate-500 font-medium">Done Today</div>
-                                <div className="text-base font-black text-emerald-600">
-                                  {q.completedToday}
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Action Buttons */}
-                          <div className="mt-5 flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                onClick={() => {
-                                  setSelectedQrQueue(q);
-                                  setIsQrModalOpen(true);
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-indigo-600 hover:bg-indigo-50 transition"
-                                title="View & Download QR Code"
-                              >
-                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
-                                </svg>
-                                QR Code
-                              </button>
-
-                              <button
-                                onClick={() => loadQueueDetails(q.id)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
-                                title="View Queue Details"
-                              >
-                                <svg className="h-4 w-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
-                                </svg>
-                                Details
-                              </button>
-                            </div>
-
-                            <div className="flex items-center gap-1">
-                              <button
-                                onClick={() => {
-                                  setEditingQueue(q);
-                                  setIsQueueModalOpen(true);
-                                }}
-                                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
-                                title="Edit Queue"
-                              >
-                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-                                </svg>
-                              </button>
-
-                              <button
-                                onClick={() => handleDeleteQueue(q.id, q.name)}
-                                className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 transition"
-                                title="Delete Queue"
-                              >
-                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                </svg>
-                              </button>
                             </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -828,24 +979,23 @@ export default function OwnerDashboard() {
 
             {/* QUEUE DETAILS DRILL-DOWN VIEW */}
             {selectedQueueDetails && (
-              <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-card space-y-6">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-card space-y-6 animate-fade-up">
+                <div className="flex flex-col justify-between gap-4 border-b border-slate-100 pb-4 sm:flex-row sm:items-center">
                   <div className="flex items-center gap-3">
                     <button
+                      type="button"
                       onClick={() => setSelectedQueueDetails(null)}
-                      className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-slate-100"
+                      className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
                       title="Back to all queues"
                     >
-                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-                      </svg>
+                      <IconArrowLeft className="h-4 w-4" />
                     </button>
                     <div>
                       <div className="flex items-center gap-2">
                         <h2 className="text-xl font-extrabold text-slate-900">
                           {selectedQueueDetails.name}
                         </h2>
-                        <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">
+                        <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-xs font-bold text-indigo-700">
                           {selectedQueueDetails.prefix}
                         </span>
                       </div>
@@ -855,66 +1005,63 @@ export default function OwnerDashboard() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
                       onClick={() => {
                         setSelectedQrQueue(selectedQueueDetails);
                         setIsQrModalOpen(true);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-600 hover:bg-indigo-50 shadow-sm"
                     >
-                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
-                      </svg>
-                      Queue QR Code
-                    </button>
+                      <IconQrCode className="h-3.5 w-3.5 text-indigo-600" />
+                      <span>Queue QR Code</span>
+                    </Button>
 
                     <Link
                       to={`/queue/${selectedQueueDetails.id}`}
                       target="_blank"
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-sm"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
                     >
-                      <svg className="h-4 w-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                      </svg>
-                      Customer View
+                      <IconExternalLink className="h-3.5 w-3.5 text-slate-400" />
+                      <span>Customer Join View</span>
                     </Link>
                   </div>
                 </div>
 
                 {detailsLoading ? (
-                  <div className="py-12 text-center text-sm text-slate-400">Loading queue activity…</div>
+                  <TableRowsSkeleton rows={4} />
                 ) : (
                   <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-                    {/* Currently Serving & Waiting */}
+                    {/* Waiting Tokens */}
                     <div>
-                      <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-700 mb-3">
+                      <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">
                         Waiting in Line ({queueTokens.waiting.length})
                       </h3>
                       {queueTokens.waiting.length === 0 ? (
-                        <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
+                        <div className="rounded-2xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-400">
                           No customers waiting right now.
                         </div>
                       ) : (
-                        <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                        <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
                           {queueTokens.waiting.map((tok, idx) => (
                             <div
                               key={tok.id}
-                              className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/60 p-3"
+                              className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5"
                             >
                               <div className="flex items-center gap-3">
-                                <span className="grid h-6 w-6 place-items-center rounded-full bg-slate-200 text-xs font-bold text-slate-700">
+                                <span className="grid h-7 w-7 place-items-center rounded-lg bg-white border border-slate-200 font-mono text-xs font-bold text-slate-700">
                                   {idx + 1}
                                 </span>
                                 <div>
-                                  <div className="text-sm font-extrabold text-slate-900">
+                                  <div className="font-mono text-sm font-extrabold text-slate-900">
                                     {tok.tokenNumber}
                                   </div>
-                                  <div className="text-xs text-slate-600">{tok.customerName}</div>
+                                  <div className="text-xs font-medium text-slate-600">{tok.customerName}</div>
                                 </div>
                               </div>
                               <div className="text-right">
-                                <span className="inline-block rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700">
+                                <span className="inline-block rounded-lg bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700">
                                   {
                                     calculateEstimatedWaitTime({
                                       avgServiceTime: selectedQueueDetails.avgServiceTime,
@@ -924,8 +1071,12 @@ export default function OwnerDashboard() {
                                     }).displayTime
                                   }
                                 </span>
-                                <div className="mt-0.5 text-[10px] text-slate-400">
-                                  Joined {new Date(tok.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                <div className="mt-1 text-[10px] text-slate-400">
+                                  Joined{' '}
+                                  {new Date(tok.createdAt).toLocaleTimeString([], {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
                                 </div>
                               </div>
                             </div>
@@ -934,25 +1085,25 @@ export default function OwnerDashboard() {
                       )}
                     </div>
 
-                    {/* Currently Serving & Recent Completed */}
+                    {/* Currently Serving & Completed */}
                     <div className="space-y-6">
                       <div>
-                        <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-700 mb-3">
+                        <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">
                           Currently Serving ({queueTokens.serving.length})
                         </h3>
                         {queueTokens.serving.length === 0 ? (
-                          <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
+                          <div className="rounded-2xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-400">
                             Counter is currently idle.
                           </div>
                         ) : (
-                          <div className="space-y-2">
+                          <div className="space-y-2.5">
                             {queueTokens.serving.map((tok) => (
                               <div
                                 key={tok.id}
-                                className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50/60 p-3.5"
+                                className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50/70 p-4"
                               >
                                 <div>
-                                  <div className="text-base font-black text-indigo-900">
+                                  <div className="font-mono text-lg font-extrabold text-indigo-950">
                                     {tok.tokenNumber}
                                   </div>
                                   <div className="text-xs font-medium text-indigo-800">
@@ -969,11 +1120,11 @@ export default function OwnerDashboard() {
                       </div>
 
                       <div>
-                        <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-700 mb-3">
+                        <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">
                           Recently Completed ({queueTokens.recentCompleted.length})
                         </h3>
                         {queueTokens.recentCompleted.length === 0 ? (
-                          <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
+                          <div className="rounded-2xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
                             No completed tokens today yet.
                           </div>
                         ) : (
@@ -981,11 +1132,11 @@ export default function OwnerDashboard() {
                             {queueTokens.recentCompleted.slice(0, 5).map((tok) => (
                               <div
                                 key={tok.id}
-                                className="flex items-center justify-between rounded-xl border border-slate-100 bg-white p-2.5 text-xs"
+                                className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/50 px-3 py-2 text-xs"
                               >
-                                <span className="font-bold text-slate-800">{tok.tokenNumber}</span>
+                                <span className="font-mono font-bold text-slate-800">{tok.tokenNumber}</span>
                                 <span className="text-slate-500">{tok.customerName}</span>
-                                <span className="text-emerald-600 font-semibold">Done</span>
+                                <span className="font-semibold text-emerald-600">Completed</span>
                               </div>
                             ))}
                           </div>
@@ -999,21 +1150,22 @@ export default function OwnerDashboard() {
 
             {/* TAB: BUSINESS PROFILE */}
             {activeTab === 'profile' && (
-              <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-card">
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-card">
                 <div className="border-b border-slate-100 pb-4">
-                  <h2 className="text-lg font-bold text-slate-900">Business Profile</h2>
+                  <h2 className="text-lg font-extrabold text-slate-900">Business Profile</h2>
                   <p className="text-xs text-slate-500">
-                    Update your business details visible to customers on digital token pages and QR signs.
+                    Update your business details visible to customers on digital token pages and printed QR posters.
                   </p>
                 </div>
 
                 {profileSaved && (
-                  <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
-                    Business profile updated successfully!
+                  <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
+                    <IconCheckCircle className="h-4 w-4 text-emerald-600" />
+                    <span>Business profile updated successfully!</span>
                   </div>
                 )}
 
-                <form onSubmit={handleProfileSubmit} className="mt-6 space-y-4 max-w-xl">
+                <form onSubmit={handleProfileSubmit} className="mt-6 max-w-xl space-y-4">
                   <FormField
                     id="name"
                     name="name"
@@ -1028,7 +1180,7 @@ export default function OwnerDashboard() {
                       id="category"
                       name="category"
                       label="Category / Industry"
-                      placeholder="e.g. Healthcare, Salon, Bank"
+                      placeholder="e.g. Clinic, Salon, Repair Shop"
                       value={profileForm.category}
                       onChange={(e) => setProfileForm({ ...profileForm, category: e.target.value })}
                     />
@@ -1037,7 +1189,7 @@ export default function OwnerDashboard() {
                       id="phone"
                       name="phone"
                       label="Contact Phone"
-                      placeholder="+1 (555) 000-0000"
+                      placeholder="+92 300 0000000"
                       value={profileForm.phone}
                       onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
                     />
@@ -1047,7 +1199,7 @@ export default function OwnerDashboard() {
                     id="address"
                     name="address"
                     label="Business Location / Address"
-                    placeholder="123 Main St, Suite 400"
+                    placeholder="Suite 400, Main Boulevard"
                     value={profileForm.address}
                     onChange={(e) => setProfileForm({ ...profileForm, address: e.target.value })}
                   />
@@ -1056,13 +1208,16 @@ export default function OwnerDashboard() {
                     id="openingHours"
                     name="openingHours"
                     label="Opening Hours"
-                    placeholder="Mon-Fri 9:00 AM - 5:00 PM"
+                    placeholder="Mon–Sat 9:00 AM – 8:00 PM"
                     value={profileForm.openingHours}
                     onChange={(e) => setProfileForm({ ...profileForm, openingHours: e.target.value })}
                   />
 
                   <div>
-                    <label htmlFor="description" className="mb-1.5 block text-sm font-semibold text-slate-800">
+                    <label
+                      htmlFor="description"
+                      className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600"
+                    >
                       About / Customer Notes
                     </label>
                     <textarea
@@ -1071,13 +1226,13 @@ export default function OwnerDashboard() {
                       rows="3"
                       value={profileForm.description}
                       onChange={(e) => setProfileForm({ ...profileForm, description: e.target.value })}
-                      placeholder="Helpful details shown to customers while they wait..."
-                      className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-sm transition focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
+                      placeholder="Helpful details shown to customers while they wait…"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs transition focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
                     />
                   </div>
 
                   <div className="pt-2">
-                    <Button variant="primary" type="submit" disabled={profileLoading} className="text-xs">
+                    <Button variant="primary" type="submit" size="sm" disabled={profileLoading}>
                       {profileLoading ? 'Saving Changes…' : 'Save Profile'}
                     </Button>
                   </div>
@@ -1134,16 +1289,15 @@ export default function OwnerDashboard() {
 
             {/* TAB: SUBSCRIPTION & PLAN */}
             {activeTab === 'subscription' && (
-              <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-card space-y-6">
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-card space-y-6">
                 <div className="border-b border-slate-100 pb-4">
-                  <h2 className="text-lg font-bold text-slate-900">Subscription & Plan Limits</h2>
+                  <h2 className="text-lg font-extrabold text-slate-900">Subscription & Plan Limits</h2>
                   <p className="text-xs text-slate-500">
-                    Review your active plan, queue limits, daily token usage, or upgrade anytime.
+                    Review your active plan, queue limits, daily token usage, or switch plans anytime.
                   </p>
                 </div>
 
-                {/* Plan cards grid */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
                   {Object.values(PLANS).map((p) => {
                     const isCurrent = subscription.plan === p.id;
                     return (
@@ -1157,13 +1311,13 @@ export default function OwnerDashboard() {
                       >
                         <div>
                           <div className="flex items-center justify-between">
-                            <h3 className="font-extrabold text-slate-900 text-lg">{p.name}</h3>
+                            <h3 className="text-lg font-extrabold text-slate-900">{p.name}</h3>
                             {isCurrent ? (
                               <span className="rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
-                                Current Plan
+                                Current
                               </span>
                             ) : p.featured ? (
-                              <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                              <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700">
                                 Popular
                               </span>
                             ) : null}
@@ -1171,11 +1325,11 @@ export default function OwnerDashboard() {
                           <p className="mt-1 text-xs text-slate-500">{p.description}</p>
 
                           <div className="mt-5 flex items-baseline gap-1">
-                            <span className="text-3xl font-black text-slate-900">{p.price}</span>
+                            <span className="font-mono text-3xl font-extrabold text-slate-900">{p.price}</span>
                             <span className="text-xs text-slate-500">{p.period}</span>
                           </div>
 
-                          <div className="mt-4 rounded-xl bg-slate-50 p-3 text-xs border border-slate-100 space-y-1.5">
+                          <div className="mt-4 space-y-1.5 rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs">
                             <div className="flex justify-between font-semibold text-slate-700">
                               <span>Active Queues:</span>
                               <span className="font-bold text-slate-900">{p.maxActiveQueues} active</span>
@@ -1186,28 +1340,26 @@ export default function OwnerDashboard() {
                             </div>
                           </div>
 
-                          <ul className="mt-5 space-y-2.5 text-xs text-slate-600">
+                          <ul className="mt-5 space-y-2 text-xs text-slate-600">
                             {p.features.map((f) => (
-                              <li key={f} className="flex items-center gap-2">
-                                <svg className="h-4 w-4 text-indigo-600 shrink-0" viewBox="0 0 20 20" fill="currentColor">
-                                  <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-                                </svg>
+                              <li key={f} className="flex items-start gap-2">
+                                <IconCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-600" />
                                 <span>{f}</span>
                               </li>
                             ))}
                           </ul>
                         </div>
 
-                        <div className="mt-8 pt-2">
+                        <div className="mt-7 pt-2">
                           <Button
                             variant={isCurrent ? 'secondary' : p.featured ? 'primary' : 'secondary'}
-                            size="md"
+                            size="sm"
                             disabled={isCurrent}
                             onClick={() => {
                               setUpgradeLimitReason('');
                               setIsUpgradeModalOpen(true);
                             }}
-                            className="w-full text-xs !py-2.5"
+                            className="w-full"
                           >
                             {isCurrent ? 'Current Plan' : `Switch to ${p.name}`}
                           </Button>
@@ -1221,6 +1373,17 @@ export default function OwnerDashboard() {
           </main>
         </div>
       </div>
+
+      {/* Delete Queue Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={Boolean(deleteTarget)}
+        title={`Delete "${deleteTarget?.name || 'Queue'}"?`}
+        description="All associated tokens in this queue will be permanently removed. This action cannot be undone."
+        confirmLabel="Delete Queue"
+        loading={deleting}
+        onConfirm={handleConfirmDeleteQueue}
+        onCancel={() => !deleting && setDeleteTarget(null)}
+      />
 
       {/* Upgrade / Change Plan Modal */}
       <UpgradeModal

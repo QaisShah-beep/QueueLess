@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useId } from 'react';
 import { api } from '../api.js';
+import { useToast } from '../context/ToastContext.jsx';
 import Button from './Button.jsx';
+import { IconBarChart, IconCheck, IconArrowRight } from './Icons.jsx';
 
 export default function ReportsAnalytics({
   businessName,
@@ -8,6 +10,7 @@ export default function ReportsAnalytics({
   onOpenUpgrade,
   queues = [],
 }) {
+  const toast = useToast();
   const [period, setPeriod] = useState('today'); // 'today', 'week', 'month', 'custom'
   const [selectedQueueId, setSelectedQueueId] = useState('all');
   const [startDate, setStartDate] = useState(() => {
@@ -100,8 +103,9 @@ export default function ReportsAnalytics({
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
+      toast.success('Report exported', 'CSV analytics report downloaded.');
     } catch (err) {
-      alert(err.message || 'Failed to export CSV report.');
+      toast.error('Export failed', err.message || 'Failed to export CSV report.');
     } finally {
       setExporting(false);
     }
@@ -119,16 +123,16 @@ export default function ReportsAnalytics({
   // --- FREE PLAN RESTRICTION VIEW ---
   if (isFreePlan) {
     return (
-      <div className="rounded-3xl border border-slate-200/90 bg-white p-8 shadow-card text-center space-y-6">
-        <div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-indigo-50 text-3xl">
-          📊
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-8 shadow-card text-center space-y-6">
+        <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl border border-indigo-100 bg-indigo-50 text-indigo-600">
+          <IconBarChart className="h-7 w-7" />
         </div>
         <div className="max-w-md mx-auto space-y-2">
-          <span className="rounded-full bg-amber-50 border border-amber-200 px-3 py-1 text-xs font-bold text-amber-800 uppercase tracking-wider">
-            Pro & Premium Feature
+          <span className="inline-flex rounded-full bg-amber-50 border border-amber-200 px-3 py-0.5 text-[11px] font-bold text-amber-800 uppercase tracking-wider">
+            Pro &amp; Premium Feature
           </span>
-          <h2 className="text-2xl font-black text-slate-900">
-            Unlock Reports & Analytics
+          <h2 className="text-2xl font-extrabold text-slate-900">
+            Unlock Reports &amp; Analytics
           </h2>
           <p className="text-sm text-slate-600">
             Understand your customer traffic, track peak service hours, and analyze queue wait times with real-time analytics.
@@ -137,41 +141,41 @@ export default function ReportsAnalytics({
 
         {/* Feature comparison teaser */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-xl mx-auto text-left pt-2">
-          <div className="rounded-2xl border border-indigo-100 bg-indigo-50/40 p-5 space-y-2">
+          <div className="rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-5 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-extrabold text-indigo-900 text-sm">Pro Plan</span>
-              <span className="font-black text-indigo-600 text-sm">Rs. 999/mo</span>
+              <span className="font-mono font-bold text-indigo-600 text-sm">Rs. 999/mo</span>
             </div>
             <ul className="text-xs text-slate-600 space-y-1.5">
-              <li className="flex items-center gap-2">✓ Daily, weekly & monthly reports</li>
-              <li className="flex items-center gap-2">✓ Total customers served & rates</li>
-              <li className="flex items-center gap-2">✓ Average waiting & service durations</li>
-              <li className="flex items-center gap-2">✓ Peak business operating hours</li>
+              <li className="flex items-center gap-2"><IconCheck className="h-3.5 w-3.5 text-indigo-600 shrink-0" />Daily, weekly &amp; monthly reports</li>
+              <li className="flex items-center gap-2"><IconCheck className="h-3.5 w-3.5 text-indigo-600 shrink-0" />Total customers served &amp; rates</li>
+              <li className="flex items-center gap-2"><IconCheck className="h-3.5 w-3.5 text-indigo-600 shrink-0" />Average waiting &amp; service durations</li>
+              <li className="flex items-center gap-2"><IconCheck className="h-3.5 w-3.5 text-indigo-600 shrink-0" />Peak business operating hours</li>
             </ul>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-5 space-y-2">
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-5 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-extrabold text-slate-900 text-sm">Premium Plan</span>
-              <span className="font-black text-slate-900 text-sm">Rs. 1,999/mo</span>
+              <span className="font-mono font-bold text-slate-900 text-sm">Rs. 1,999/mo</span>
             </div>
             <ul className="text-xs text-slate-600 space-y-1.5">
-              <li className="flex items-center gap-2">✓ Everything in Pro plan</li>
-              <li className="flex items-center gap-2">✓ Advanced queue comparisons</li>
-              <li className="flex items-center gap-2">✓ Customer traffic trend charts</li>
-              <li className="flex items-center gap-2">✓ Export reports as CSV & PDF</li>
+              <li className="flex items-center gap-2"><IconCheck className="h-3.5 w-3.5 text-indigo-600 shrink-0" />Everything in Pro plan</li>
+              <li className="flex items-center gap-2"><IconCheck className="h-3.5 w-3.5 text-indigo-600 shrink-0" />Advanced queue comparisons</li>
+              <li className="flex items-center gap-2"><IconCheck className="h-3.5 w-3.5 text-indigo-600 shrink-0" />Customer traffic trend charts</li>
+              <li className="flex items-center gap-2"><IconCheck className="h-3.5 w-3.5 text-indigo-600 shrink-0" />Export reports as CSV &amp; PDF</li>
             </ul>
           </div>
         </div>
 
-        <div className="pt-4">
+        <div className="pt-2">
           <Button
             variant="primary"
             size="lg"
             onClick={() => onOpenUpgrade('Upgrade to Pro or Premium to view real-time Reports & Analytics for your business.')}
-            className="shadow-md"
           >
-            Upgrade to Pro to Unlock Analytics →
+            <span>Upgrade to Pro to Unlock Analytics</span>
+            <IconArrowRight className="h-4 w-4" />
           </Button>
         </div>
       </div>

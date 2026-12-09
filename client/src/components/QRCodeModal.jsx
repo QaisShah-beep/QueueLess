@@ -1,8 +1,11 @@
 import { useEffect, useState, useRef } from 'react';
 import QRCode from 'qrcode';
 import Button from './Button.jsx';
+import { useToast } from '../context/ToastContext.jsx';
+import { IconCheck, IconCopy, IconDownload, IconPrinter, IconQrCode, IconX } from './Icons.jsx';
 
 export default function QRCodeModal({ queue, businessName, isOpen, onClose }) {
+  const toast = useToast();
   const [qrUrl, setQrUrl] = useState('');
   const [copied, setCopied] = useState(false);
   const printRef = useRef(null);
@@ -16,7 +19,7 @@ export default function QRCodeModal({ queue, businessName, isOpen, onClose }) {
       width: 480,
       margin: 2,
       color: {
-        dark: '#1e1b4b',
+        dark: '#0f172a',
         light: '#ffffff',
       },
     })
@@ -30,6 +33,7 @@ export default function QRCodeModal({ queue, businessName, isOpen, onClose }) {
     try {
       await navigator.clipboard.writeText(joinUrl);
       setCopied(true);
+      toast.success('Queue URL copied', 'Share or paste this link anywhere.');
       setTimeout(() => setCopied(false), 2000);
     } catch {
       /* clipboard blocked */
@@ -44,6 +48,7 @@ export default function QRCodeModal({ queue, businessName, isOpen, onClose }) {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    toast.success('QR code downloaded', 'Ready for print or counter display.');
   }
 
   function handlePrint() {
@@ -56,9 +61,9 @@ export default function QRCodeModal({ queue, businessName, isOpen, onClose }) {
         <head>
           <title>Queue QR Code - ${queue.name}</title>
           <style>
-            @import url('https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&display=swap');
+            @import url('https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800&display=swap');
             body {
-              font-family: 'Manrope', -apple-system, sans-serif;
+              font-family: 'Inter', -apple-system, sans-serif;
               display: flex;
               align-items: center;
               justify-content: center;
@@ -79,8 +84,8 @@ export default function QRCodeModal({ queue, businessName, isOpen, onClose }) {
             .brand {
               color: #4f46e5;
               font-weight: 800;
-              font-size: 16px;
-              letter-spacing: 0.05em;
+              font-size: 14px;
+              letter-spacing: 0.08em;
               text-transform: uppercase;
               margin-bottom: 8px;
             }
@@ -88,14 +93,14 @@ export default function QRCodeModal({ queue, businessName, isOpen, onClose }) {
               font-size: 26px;
               font-weight: 800;
               color: #0f172a;
-              margin: 0 0 6px 0;
+              margin: 0 0 8px 0;
             }
             .queue-name {
               display: inline-block;
               background: #eef2ff;
               color: #4338ca;
               font-weight: 700;
-              font-size: 16px;
+              font-size: 15px;
               padding: 6px 16px;
               border-radius: 9999px;
               margin-bottom: 24px;
@@ -116,7 +121,7 @@ export default function QRCodeModal({ queue, businessName, isOpen, onClose }) {
             .instructions {
               font-size: 18px;
               font-weight: 700;
-              color: #1e1b4b;
+              color: #0f172a;
               margin-bottom: 6px;
             }
             .subtext {
@@ -162,42 +167,39 @@ export default function QRCodeModal({ queue, businessName, isOpen, onClose }) {
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm"
     >
-      <div className="relative w-full max-w-md rounded-2xl border border-slate-100 bg-white p-6 shadow-2xl sm:p-8">
+      <div className="relative w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-modal animate-modal sm:p-7">
         <button
+          type="button"
           onClick={onClose}
-          className="absolute right-4 top-4 grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          className="absolute right-4 top-4 grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
           aria-label="Close modal"
         >
-          <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
-            <path
-              fillRule="evenodd"
-              d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
-              clipRule="evenodd"
-            />
-          </svg>
+          <IconX className="h-4 w-4" />
         </button>
 
         <div className="text-center" ref={printRef}>
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-700">
-            <span>Queue QR Code</span>
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-700">
+            <IconQrCode className="h-3.5 w-3.5" />
+            <span>Queue Check-In QR</span>
           </div>
-          <h2 className="mt-2 text-xl font-extrabold text-slate-900">{queue.name}</h2>
+          <h2 className="mt-2.5 text-xl font-extrabold text-slate-900">{queue.name}</h2>
           <p className="mt-1 text-xs text-slate-500">
-            Token prefix: <span className="font-bold text-indigo-600">{queue.prefix}</span> · Est. {queue.avgServiceTime} mins/person
+            Prefix: <span className="font-mono font-bold text-indigo-600">{queue.prefix}</span> · Est.{' '}
+            {queue.avgServiceTime} mins/person
           </p>
 
-          <div className="my-6 flex justify-center">
-            <div className="rounded-2xl border-2 border-slate-100 bg-white p-3 shadow-inner">
+          <div className="my-5 flex justify-center">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 shadow-xs">
               {qrUrl ? (
                 <img
                   src={qrUrl}
                   alt={`QR code for ${queue.name}`}
-                  className="h-56 w-56 rounded-xl object-contain"
+                  className="h-52 w-52 rounded-xl bg-white object-contain p-1.5"
                 />
               ) : (
-                <div className="grid h-56 w-56 place-items-center text-xs text-slate-400">
+                <div className="grid h-52 w-52 place-items-center text-xs text-slate-400">
                   Generating QR…
                 </div>
               )}
@@ -205,33 +207,31 @@ export default function QRCodeModal({ queue, businessName, isOpen, onClose }) {
           </div>
 
           <p className="text-xs text-slate-600">
-            Customers can scan this code with their smartphone camera to join without registering.
+            Customers scan this code with their phone camera to join immediately—no app needed.
           </p>
 
           <div className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 text-left">
-            <span className="truncate text-xs text-slate-600 font-mono select-all">
+            <span className="truncate font-mono text-xs text-slate-600 select-all">
               {joinUrl}
             </span>
             <button
+              type="button"
               onClick={handleCopy}
-              className="shrink-0 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-indigo-600 border border-slate-200 shadow-sm hover:bg-indigo-50 transition"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-600 shadow-xs transition hover:bg-indigo-50"
             >
-              {copied ? 'Copied!' : 'Copy Link'}
+              {copied ? <IconCheck className="h-3 w-3" /> : <IconCopy className="h-3 w-3" />}
+              <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
           </div>
 
-          <div className="mt-6 grid grid-cols-2 gap-3">
-            <Button variant="secondary" onClick={handleDownload} className="w-full text-xs">
-              <svg className="h-4 w-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-              </svg>
-              Download PNG
+          <div className="mt-5 grid grid-cols-2 gap-3">
+            <Button variant="secondary" size="sm" onClick={handleDownload} className="w-full">
+              <IconDownload className="h-3.5 w-3.5" />
+              <span>Download PNG</span>
             </Button>
-            <Button variant="primary" onClick={handlePrint} className="w-full text-xs">
-              <svg className="h-4 w-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-              </svg>
-              Print Standee
+            <Button variant="primary" size="sm" onClick={handlePrint} className="w-full">
+              <IconPrinter className="h-3.5 w-3.5" />
+              <span>Print Standee</span>
             </Button>
           </div>
         </div>

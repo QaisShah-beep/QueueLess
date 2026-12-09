@@ -6,6 +6,8 @@ import { calculateEstimatedWaitTime } from '../utils/waitTime.js';
 import { getExistingPushSubscription } from '../utils/pushNotifications.js';
 import Button from '../components/Button.jsx';
 import FormField from '../components/FormField.jsx';
+import { SkeletonBox } from '../components/Skeleton.jsx';
+import { IconAlertTriangle, IconArrowRight, IconMapPin, IconTicket } from '../components/Icons.jsx';
 
 export default function CustomerJoin() {
   const { queueId } = useParams();
@@ -24,10 +26,8 @@ export default function CustomerJoin() {
     notes: '',
   });
 
-  // Check if this browser already holds an active token for this queue
   const [existingTokenId, setExistingTokenId] = useState(null);
 
-  // Auto-decrement wait time every minute
   useEffect(() => {
     const timer = setInterval(() => {
       setTick((t) => t + 1);
@@ -42,26 +42,28 @@ export default function CustomerJoin() {
     }
   }, [queueId]);
 
-  const fetchQueue = useCallback(async (quiet = false) => {
-    if (!quiet) setLoading(true);
-    try {
-      const res = await api(`/public/queue/${queueId}`);
-      setQueueData(res.queue);
-      setError('');
-    } catch (err) {
-      if (!quiet) setError(err.message || 'Unable to find this queue.');
-    } finally {
-      if (!quiet) setLoading(false);
-    }
-  }, [queueId]);
+  const fetchQueue = useCallback(
+    async (quiet = false) => {
+      if (!quiet) setLoading(true);
+      try {
+        const res = await api(`/public/queue/${queueId}`);
+        setQueueData(res.queue);
+        setError('');
+      } catch (err) {
+        if (!quiet) setError(err.message || 'Unable to find this queue.');
+      } finally {
+        if (!quiet) setLoading(false);
+      }
+    },
+    [queueId]
+  );
 
   useEffect(() => {
     fetchQueue();
   }, [fetchQueue]);
 
-  // Real-time synchronization via Socket.IO: recalculate immediately on queue state changes
   useEffect(() => {
-    if (!queueId) return;
+    if (!queueId) return undefined;
     const socket = getSocket();
 
     socket.emit('join:queue', queueId);
@@ -100,7 +102,6 @@ export default function CustomerJoin() {
         body: pushSubscription ? { ...form, pushSubscription } : form,
       });
 
-      // Save token id to localStorage
       if (res.token?.id) {
         localStorage.setItem(`queueless_token_${queueId}`, res.token.id);
         navigate(`/token/${res.token.id}`);
@@ -113,10 +114,13 @@ export default function CustomerJoin() {
 
   if (loading) {
     return (
-      <div className="grid min-h-[60vh] place-items-center bg-slate-50">
-        <div className="text-center">
-          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent mb-3" />
-          <p className="text-sm font-semibold text-slate-600">Loading queue information…</p>
+      <div className="min-h-screen bg-[#F8FAFC] px-4 py-10">
+        <div className="mx-auto max-w-lg rounded-3xl border border-slate-200 bg-white p-7 shadow-card space-y-5">
+          <SkeletonBox className="mx-auto h-6 w-32 rounded-full" />
+          <SkeletonBox className="mx-auto h-8 w-56" />
+          <SkeletonBox className="h-20 w-full rounded-2xl" />
+          <SkeletonBox className="h-12 w-full" />
+          <SkeletonBox className="h-12 w-full" />
         </div>
       </div>
     );
@@ -124,17 +128,17 @@ export default function CustomerJoin() {
 
   if (error && !queueData) {
     return (
-      <div className="mx-auto max-w-md px-4 py-16 text-center">
-        <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-red-100 text-red-600 mb-4">
-          <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-          </svg>
+      <div className="grid min-h-screen place-items-center bg-[#F8FAFC] px-4">
+        <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-card">
+          <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-rose-50 text-rose-600">
+            <IconAlertTriangle className="h-6 w-6" />
+          </div>
+          <h2 className="mt-4 text-xl font-extrabold text-slate-900">Queue Not Found</h2>
+          <p className="mt-2 text-sm text-slate-600">{error}</p>
+          <Button to="/" variant="secondary" size="sm" className="mt-6">
+            Return to QueueLess
+          </Button>
         </div>
-        <h2 className="text-xl font-black text-slate-900">Queue Not Found</h2>
-        <p className="mt-2 text-sm text-slate-600">{error}</p>
-        <Link to="/" className="mt-6 inline-block text-sm font-bold text-indigo-600 hover:underline">
-          Return to QueueLess Home
-        </Link>
       </div>
     );
   }
@@ -142,8 +146,6 @@ export default function CustomerJoin() {
   const isClosed = queueData.status === 'closed';
   const isPaused = queueData.status === 'paused';
 
-  // Live wait time calculation:
-  // Remaining service time of currently serving customer + (waitingCount * avgServiceTime)
   const waitInfo = calculateEstimatedWaitTime({
     avgServiceTime: queueData.avgServiceTime,
     peopleAhead: queueData.waitingCount,
@@ -152,104 +154,108 @@ export default function CustomerJoin() {
   });
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-indigo-50/70 via-slate-50 to-white px-4 py-8 sm:py-12">
-      <div className="mx-auto max-w-lg">
+    <div className="relative min-h-screen bg-[#F8FAFC] px-4 py-8 sm:py-12">
+      <div className="pointer-events-none fixed inset-x-0 top-0 h-64 bg-gradient-to-b from-indigo-100/45 via-blue-50/20 to-transparent" aria-hidden="true" />
+
+      <div className="relative mx-auto max-w-lg space-y-5 animate-fade-up">
         {/* Existing Token Banner */}
         {existingTokenId && (
-          <div className="mb-6 flex items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center gap-2.5">
-              <span className="grid h-8 w-8 place-items-center rounded-xl bg-indigo-50 text-indigo-600">
-                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 00-2 2v3a2 2 0 110 4v3a2 2 0 002 2h14a2 2 0 002-2v-3a2 2 0 110-4V7a2 2 0 00-2-2H5z" />
-                </svg>
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-white p-4 shadow-xs">
+            <div className="flex items-center gap-3">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-indigo-50 text-indigo-600">
+                <IconTicket className="h-4 w-4" />
               </span>
               <div>
-                <p className="text-xs font-bold text-slate-900">You already joined this queue</p>
-                <p className="text-[11px] text-slate-500">Track your turn in real time</p>
+                <p className="text-xs font-bold text-slate-900">You already have an active ticket</p>
+                <p className="text-[11px] text-slate-500">Jump back to your live queue status</p>
               </div>
             </div>
-            <Link
-              to={`/token/${existingTokenId}`}
-              className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-indigo-700 transition"
-            >
-              View Ticket →
-            </Link>
+            <Button to={`/token/${existingTokenId}`} size="sm" className="shrink-0">
+              <span>View Ticket</span>
+              <IconArrowRight className="h-3.5 w-3.5" />
+            </Button>
           </div>
         )}
 
-        {/* Card */}
+        {/* Main Queue Check-In Card */}
         <div className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-card sm:p-8">
           <div className="text-center">
-            <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-indigo-700">
+            <span className="inline-flex rounded-full border border-indigo-200 bg-indigo-50 px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider text-indigo-700">
               {queueData.businessName}
             </span>
-            <h1 className="mt-2 text-2xl font-black text-slate-900 sm:text-3xl">
+            <h1 className="mt-3 text-2xl font-extrabold text-slate-900 sm:text-3xl">
               {queueData.name}
             </h1>
             {queueData.description && (
-              <p className="mt-2 text-xs text-slate-600 max-w-sm mx-auto">
+              <p className="mx-auto mt-2 max-w-sm text-xs leading-relaxed text-slate-600">
                 {queueData.description}
               </p>
             )}
           </div>
 
-          {/* Live Queue Status Cards */}
-          <div className="mt-6 grid grid-cols-3 gap-2 rounded-2xl border border-slate-100 bg-slate-50/80 p-3 text-center">
+          {/* Live Queue Telemetry */}
+          <div className="mt-6 grid grid-cols-3 gap-2 rounded-2xl border border-slate-200/70 bg-slate-50/70 p-3.5 text-center">
             <div>
-              <div className="text-[11px] font-semibold text-slate-500">Currently Serving</div>
-              <div className="mt-1 font-mono text-base font-black text-indigo-600">
+              <div className="text-[11px] font-semibold text-slate-500">Serving Now</div>
+              <div className="mt-1 font-mono text-base font-extrabold text-indigo-600">
                 {queueData.currentlyServingToken || 'None'}
               </div>
             </div>
-            <div className="border-x border-slate-200">
+            <div className="border-x border-slate-200/80">
               <div className="text-[11px] font-semibold text-slate-500">Waiting Ahead</div>
-              <div className="mt-1 font-mono text-base font-black text-amber-600">
+              <div className="mt-1 font-mono text-base font-extrabold text-amber-600 tabular-nums">
                 {queueData.waitingCount}
               </div>
             </div>
             <div>
               <div className="text-[11px] font-semibold text-slate-500">Est. Wait</div>
-              <div className="mt-1 text-base font-black text-slate-800">
+              <div className="mt-1 font-mono text-base font-extrabold text-slate-900">
                 {waitInfo.displayTime}
               </div>
             </div>
           </div>
 
           {queueData.businessSuspended ? (
-            <div className="mt-8 rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-              <p className="font-extrabold text-red-900">Service currently unavailable</p>
-              <p className="mt-1 text-xs text-red-700">This business is temporarily unavailable and not accepting new tokens.</p>
+            <div className="mt-7 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center">
+              <p className="font-extrabold text-rose-900">Service currently unavailable</p>
+              <p className="mt-1 text-xs text-rose-700">
+                This business is temporarily unavailable and not accepting new tokens.
+              </p>
             </div>
           ) : isClosed ? (
-            <div className="mt-8 rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-              <p className="font-extrabold text-red-900">This queue is currently closed</p>
-              <p className="mt-1 text-xs text-red-700">New tokens are not being issued at this time.</p>
+            <div className="mt-7 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center">
+              <p className="font-extrabold text-rose-900">This queue is currently closed</p>
+              <p className="mt-1 text-xs text-rose-700">New tokens are not being issued at this time.</p>
             </div>
           ) : isPaused ? (
-            <div className="mt-8 rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center">
-              <p className="font-extrabold text-amber-900">Queue is temporarily on hold</p>
+            <div className="mt-7 rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center">
+              <p className="font-extrabold text-amber-900">Queue is temporarily paused</p>
               <p className="mt-1 text-xs text-amber-700">Please wait a moment and refresh this page.</p>
             </div>
           ) : queueData.isTokenLimitReached ? (
-            <div className="mt-8 rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center">
-              <span className="inline-block rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800 uppercase tracking-wider mb-2">
+            <div className="mt-7 rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center">
+              <span className="mb-2 inline-block rounded-full bg-amber-100 px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider text-amber-800">
                 Daily Capacity Reached
               </span>
               <p className="font-extrabold text-slate-900">Queue is full for today</p>
               <p className="mt-1 text-xs text-slate-600">
-                {queueData.tokenLimitMessage || 'This business has reached its daily customer token capacity. Limit resets at 12:00 AM Pakistan time.'}
+                {queueData.tokenLimitMessage ||
+                  'This business has reached its daily customer token capacity. Limit resets at 12:00 AM Pakistan time.'}
               </p>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="mt-8 space-y-4">
-              <div className="border-t border-slate-100 pt-4">
-                <h3 className="text-sm font-bold text-slate-800 mb-1">Get Your Digital Token</h3>
-                <p className="text-xs text-slate-500 mb-4">No registration needed. Just enter your name to join.</p>
+            <form onSubmit={handleSubmit} className="mt-7 space-y-4">
+              <div className="border-t border-slate-100 pt-5">
+                <h2 className="text-sm font-extrabold text-slate-900">Get Your Digital Token</h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  No sign-up needed. Enter your name to join immediately.
+                </p>
               </div>
 
               {error && (
-                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
-                  {error}
+                <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-700">
+                  <IconAlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{error}</span>
                 </div>
               )}
 
@@ -257,7 +263,7 @@ export default function CustomerJoin() {
                 id="customerName"
                 name="customerName"
                 label="Your Full Name"
-                placeholder="e.g. John Doe"
+                placeholder="e.g. Hamza Tariq"
                 value={form.customerName}
                 onChange={handleChange}
                 required
@@ -268,52 +274,52 @@ export default function CustomerJoin() {
                 name="customerPhone"
                 type="tel"
                 label="Phone Number (Optional)"
-                placeholder="e.g. 555-0192"
+                placeholder="e.g. 0300-1234567"
                 value={form.customerPhone}
                 onChange={handleChange}
-                hint="For SMS alerts or staff verification"
+                hint="For staff verification at the counter"
               />
 
-              <div>
-                <label htmlFor="notes" className="mb-1.5 block text-sm font-semibold text-slate-800">
-                  Service / Purpose of Visit (Optional)
-                </label>
-                <input
-                  id="notes"
-                  name="notes"
-                  type="text"
-                  placeholder="e.g. General checkup, Billing question"
-                  value={form.notes}
-                  onChange={handleChange}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-slate-900 placeholder:text-slate-400 shadow-sm transition focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
-                />
-              </div>
+              <FormField
+                id="notes"
+                name="notes"
+                type="text"
+                label="Service / Purpose (Optional)"
+                placeholder="e.g. Consultation, Billing, Pickup"
+                value={form.notes}
+                onChange={handleChange}
+              />
 
               <div className="pt-2">
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  disabled={submitting}
-                  className="w-full !rounded-2xl"
-                >
-                  {submitting ? 'Generating Token…' : 'Join Queue & Get Token'}
+                <Button type="submit" variant="primary" size="lg" disabled={submitting} className="w-full">
+                  <span>{submitting ? 'Generating Token…' : 'Join Queue & Get Token'}</span>
+                  {!submitting && <IconArrowRight className="h-4 w-4" />}
                 </Button>
               </div>
 
-              <p className="text-center text-[11px] text-slate-400 pt-2">
-                By joining, you will receive a digital token to track your position in line live.
+              <p className="pt-1 text-center text-[11px] text-slate-400">
+                You&apos;ll receive a live digital pass with a real-time MM:SS countdown.
               </p>
             </form>
           )}
 
-          {/* Business location / footer info */}
           {(queueData.businessAddress || queueData.businessPhone) && (
-            <div className="mt-8 border-t border-slate-100 pt-4 text-center text-xs text-slate-500 space-y-1">
-              {queueData.businessAddress && <div>📍 {queueData.businessAddress}</div>}
-              {queueData.businessPhone && <div>📞 {queueData.businessPhone}</div>}
+            <div className="mt-7 space-y-1 border-t border-slate-100 pt-4 text-center text-xs text-slate-500">
+              {queueData.businessAddress && (
+                <div className="inline-flex items-center gap-1.5">
+                  <IconMapPin className="h-3.5 w-3.5 text-slate-400" />
+                  <span>{queueData.businessAddress}</span>
+                </div>
+              )}
+              {queueData.businessPhone && <div>{queueData.businessPhone}</div>}
             </div>
           )}
+        </div>
+
+        <div className="text-center">
+          <Link to="/" className="text-[11px] font-semibold text-slate-400 hover:text-indigo-600">
+            Powered by QueueLess
+          </Link>
         </div>
       </div>
     </div>

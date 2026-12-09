@@ -17,6 +17,7 @@ import ForgotPassword from './pages/ForgotPassword.jsx';
 import ResetPassword from './pages/ResetPassword.jsx';
 import { useAuth } from './context/AuthContext.jsx';
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext.jsx';
+import CommandPalette from './components/CommandPalette.jsx';
 
 function ScrollToHash() {
   const { pathname, hash } = useLocation();
@@ -73,8 +74,9 @@ export default function App() {
 
   return (
     <AdminAuthProvider>
-      <div className="flex min-h-screen flex-col bg-slate-50">
+      <div className="flex min-h-screen flex-col bg-[#F8FAFC]">
         <ScrollToHash />
+        <CommandPalette />
         {!hideMarketingChrome && <Navbar />}
         <main className="flex-1">
           <Routes>

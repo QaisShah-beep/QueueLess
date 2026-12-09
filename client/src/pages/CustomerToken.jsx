@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { getSocket } from '../socket.js';
@@ -13,19 +13,80 @@ import {
   unsubscribeTokenFromPush,
 } from '../utils/pushNotifications.js';
 import Button from '../components/Button.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import { SkeletonBox } from '../components/Skeleton.jsx';
+import {
+  IconBell,
+  IconBellOff,
+  IconCheck,
+  IconCheckCircle,
+  IconClock,
+  IconMegaphone,
+  IconSkipForward,
+  IconTicket,
+  IconVolume2,
+  IconVolumeX,
+  IconX,
+  IconAlertTriangle,
+  IconLock,
+} from '../components/Icons.jsx';
 
-const NOTIF_BADGE = {
-  queue_joined: { label: 'Joined', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200', icon: '✓' },
-  token_confirmed: { label: 'Confirmed', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: '🎫' },
-  turn_approaching: { label: 'Approaching', cls: 'bg-amber-50 text-amber-800 border-amber-200', icon: '⏳' },
-  next_in_line: { label: 'Next Up', cls: 'bg-indigo-100 text-indigo-800 border-indigo-300', icon: '⚡' },
-  turn_called: { label: 'Called', cls: 'bg-emerald-100 text-emerald-800 border-emerald-300', icon: '📢' },
-  token_skipped: { label: 'Skipped', cls: 'bg-amber-50 text-amber-800 border-amber-200', icon: '↷' },
-  token_cancelled: { label: 'Cancelled', cls: 'bg-rose-50 text-rose-700 border-rose-200', icon: '✕' },
-  queue_closed: { label: 'Closed', cls: 'bg-rose-50 text-rose-700 border-rose-200', icon: '🔒' },
-  queue_paused: { label: 'Paused', cls: 'bg-amber-50 text-amber-800 border-amber-200', icon: '⏸' },
-  queue_resumed: { label: 'Resumed', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: '▶' },
-  service_completed: { label: 'Completed', cls: 'bg-slate-100 text-slate-700 border-slate-200', icon: '★' },
+const NOTIF_META = {
+  queue_joined: {
+    label: 'Joined',
+    cls: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    Icon: IconCheck,
+  },
+  token_confirmed: {
+    label: 'Confirmed',
+    cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    Icon: IconTicket,
+  },
+  turn_approaching: {
+    label: 'Approaching',
+    cls: 'bg-amber-50 text-amber-800 border-amber-200',
+    Icon: IconClock,
+  },
+  next_in_line: {
+    label: 'Next Up',
+    cls: 'bg-indigo-100 text-indigo-800 border-indigo-300',
+    Icon: IconBell,
+  },
+  turn_called: {
+    label: 'Called',
+    cls: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+    Icon: IconMegaphone,
+  },
+  token_skipped: {
+    label: 'Skipped',
+    cls: 'bg-amber-50 text-amber-800 border-amber-200',
+    Icon: IconSkipForward,
+  },
+  token_cancelled: {
+    label: 'Cancelled',
+    cls: 'bg-rose-50 text-rose-700 border-rose-200',
+    Icon: IconX,
+  },
+  queue_closed: {
+    label: 'Closed',
+    cls: 'bg-rose-50 text-rose-700 border-rose-200',
+    Icon: IconLock,
+  },
+  queue_paused: {
+    label: 'Paused',
+    cls: 'bg-amber-50 text-amber-800 border-amber-200',
+    Icon: IconClock,
+  },
+  queue_resumed: {
+    label: 'Resumed',
+    cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    Icon: IconCheckCircle,
+  },
+  service_completed: {
+    label: 'Completed',
+    cls: 'bg-slate-100 text-slate-700 border-slate-200',
+    Icon: IconCheckCircle,
+  },
 };
 
 export default function CustomerToken() {
@@ -40,13 +101,18 @@ export default function CustomerToken() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [cancelling, setCancelling] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
+
   const [pushSupported] = useState(() => isPushSupported());
   const [pushPermission, setPushPermission] = useState(() => getNotificationPermission());
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushFeedback, setPushFeedback] = useState('');
 
-  // Silently sync an already-granted browser subscription (never triggers permission prompt on load)
+  // Track initial peopleAhead so progress bar animates forward smoothly as queue advances
+  const initialAheadRef = useRef(null);
+  const [positionPulse, setPositionPulse] = useState(false);
+  const prevAheadRef = useRef(null);
+
   useEffect(() => {
     let active = true;
     if (!pushSupported) return undefined;
@@ -96,9 +162,26 @@ export default function CustomerToken() {
     fetchTokenData();
   }, [fetchTokenData]);
 
+  // Trigger subtle highlight pulse whenever peopleAhead changes
+  useEffect(() => {
+    const currentAhead = data?.peopleAhead;
+    if (typeof currentAhead !== 'number') return;
+    if (initialAheadRef.current === null || currentAhead > initialAheadRef.current) {
+      initialAheadRef.current = Math.max(currentAhead, 1);
+    }
+    if (prevAheadRef.current !== null && prevAheadRef.current !== currentAhead) {
+      setPositionPulse(true);
+      const t = setTimeout(() => setPositionPulse(false), 1100);
+      prevAheadRef.current = currentAhead;
+      return () => clearTimeout(t);
+    }
+    prevAheadRef.current = currentAhead;
+    return undefined;
+  }, [data?.peopleAhead]);
+
   // Real-time Socket.IO synchronization in token-specific & queue rooms
   useEffect(() => {
-    if (!tokenId) return;
+    if (!tokenId) return undefined;
     const socket = getSocket();
 
     socket.emit('join:token', tokenId);
@@ -266,10 +349,18 @@ export default function CustomerToken() {
 
   if (loading) {
     return (
-      <div className="grid min-h-[60vh] place-items-center bg-slate-50">
-        <div className="text-center">
-          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent mb-3" />
-          <p className="text-sm font-semibold text-slate-600">Loading your digital token…</p>
+      <div className="min-h-screen bg-[#F8FAFC] px-4 py-8">
+        <div className="mx-auto max-w-md space-y-5">
+          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-card space-y-5">
+            <SkeletonBox className="mx-auto h-5 w-36" />
+            <SkeletonBox className="mx-auto h-16 w-40" />
+            <div className="grid grid-cols-2 gap-3">
+              <SkeletonBox className="h-24 w-full" />
+              <SkeletonBox className="h-24 w-full" />
+            </div>
+            <SkeletonBox className="h-12 w-full" />
+          </div>
+          <SkeletonBox className="h-28 w-full rounded-3xl" />
         </div>
       </div>
     );
@@ -277,12 +368,17 @@ export default function CustomerToken() {
 
   if (error || !data) {
     return (
-      <div className="mx-auto max-w-md px-4 py-16 text-center">
-        <h2 className="text-xl font-black text-slate-900">Token Not Found</h2>
-        <p className="mt-2 text-sm text-slate-600">{error || 'Unable to locate this ticket.'}</p>
-        <Link to="/" className="mt-6 inline-block text-sm font-bold text-indigo-600 hover:underline">
-          Return to QueueLess Home
-        </Link>
+      <div className="grid min-h-screen place-items-center bg-[#F8FAFC] px-4">
+        <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-card">
+          <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-rose-50 text-rose-600">
+            <IconAlertTriangle className="h-6 w-6" />
+          </div>
+          <h2 className="mt-4 text-xl font-extrabold text-slate-900">Token Not Found</h2>
+          <p className="mt-2 text-sm text-slate-600">{error || 'Unable to locate this digital ticket.'}</p>
+          <Button to="/" variant="secondary" size="sm" className="mt-6">
+            Return to QueueLess
+          </Button>
+        </div>
       </div>
     );
   }
@@ -303,7 +399,6 @@ export default function CustomerToken() {
   const isWaiting = token.status === 'waiting';
   const isCompleted = token.status === 'completed';
   const isSkipped = token.status === 'skipped';
-  const isCancelled = token.status === 'cancelled';
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
@@ -312,47 +407,90 @@ export default function CustomerToken() {
     avgServiceTime: queue?.avgServiceTime,
     peopleAhead,
     currentlyServingCalledAt: isWaiting ? currentlyServingCalledAt : null,
-    estimatedWaitUntil: isWaiting ? (estimatedWaitUntil || token.estimatedWaitUntil) : null,
+    estimatedWaitUntil: isWaiting ? estimatedWaitUntil || token.estimatedWaitUntil : null,
     serverClockOffsetMs: clockOffsetMs,
     now: nowMs,
   });
 
+  // Visual progress percentage for waiting customers
+  const baseline = Math.max(initialAheadRef.current || 1, peopleAhead || 1);
+  const progressPercent = isServing || isCompleted
+    ? 100
+    : isWaiting
+    ? peopleAhead === 0
+      ? 88
+      : Math.max(14, Math.min(82, Math.round(((baseline - peopleAhead) / baseline) * 75 + 15)))
+    : 0;
+
   return (
-    <div className="min-h-screen bg-gradient-to-b from-indigo-50/70 via-slate-50 to-white px-4 py-8 sm:py-12">
-      <div className="mx-auto max-w-md space-y-6">
-        {/* Live Incoming Notification Toast */}
+    <div className="relative min-h-screen bg-[#F8FAFC] px-4 py-6 sm:py-10">
+      <div className="pointer-events-none fixed inset-x-0 top-0 h-64 bg-gradient-to-b from-indigo-100/45 via-blue-50/20 to-transparent" aria-hidden="true" />
+
+      <div className="relative mx-auto max-w-md space-y-5 animate-fade-up">
+        {/* Compact Mobile App Header */}
+        <div className="flex items-center justify-between px-1">
+          <Link to="/" className="inline-flex items-center gap-2 text-sm font-extrabold text-slate-900">
+            <span className="grid h-7 w-7 place-items-center rounded-lg bg-indigo-600 shadow-xs">
+              <svg viewBox="0 0 32 32" className="h-4 w-4" fill="#fff" aria-hidden="true">
+                <path d="M5 5h9v9H5zM18 5h9v9h-9zM5 18h9v9H5zM20 20h3v3h-3zM24 24h3v3h-3z" />
+              </svg>
+            </span>
+            <span>
+              Queue<span className="text-indigo-600">Less</span>
+            </span>
+          </Link>
+
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] font-semibold text-slate-600 shadow-xs">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                isServing
+                  ? 'bg-emerald-500 animate-ping'
+                  : isWaiting
+                  ? 'bg-indigo-600 live-dot'
+                  : 'bg-slate-400'
+              }`}
+            />
+            <span>{isServing ? 'Serving Now' : isWaiting ? 'Live Pass' : 'Ticket Closed'}</span>
+          </span>
+        </div>
+
+        {/* Floating Live Toast */}
         {liveToast && (
           <div
             role="status"
-            className="flex items-start justify-between gap-3 rounded-2xl border border-indigo-200 bg-white p-4 shadow-lift"
+            className="flex items-start justify-between gap-3 rounded-2xl border border-indigo-200 bg-white p-4 shadow-lift animate-toast"
           >
-            <div>
-              <div className="text-xs font-extrabold text-indigo-700">{liveToast.title}</div>
-              <p className="mt-0.5 text-xs text-slate-700">{liveToast.message}</p>
+            <div className="flex items-start gap-2.5">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-indigo-50 text-indigo-600">
+                <IconBell className="h-4 w-4" />
+              </span>
+              <div>
+                <div className="text-xs font-extrabold text-indigo-700">{liveToast.title}</div>
+                <p className="mt-0.5 text-xs text-slate-600 leading-relaxed">{liveToast.message}</p>
+              </div>
             </div>
             <button
               type="button"
               onClick={() => setLiveToast(null)}
-              className="text-xs font-bold text-slate-400 hover:text-slate-600"
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
               aria-label="Dismiss notification"
             >
-              ✕
+              <IconX className="h-3.5 w-3.5" />
             </button>
           </div>
         )}
 
-        {/* Main Digital Ticket Card */}
+        {/* Digital Ticket Hero Card */}
         <div className="overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-card">
-          {/* Header */}
-          <div className="border-b border-slate-100 bg-slate-50/80 px-6 py-4 text-center">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-700">
+          <div className="border-b border-slate-100 bg-slate-50/70 px-6 py-4 text-center">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-600">
               {business.name}
             </span>
-            <h1 className="text-base font-extrabold text-slate-900">{queue.name}</h1>
+            <h1 className="mt-0.5 text-base font-extrabold text-slate-900">{queue.name}</h1>
           </div>
 
-          <div className="p-6 sm:p-8">
-            {/* Queue Status Notice (if closed or paused while waiting) */}
+          <div className="p-6 sm:p-7">
+            {/* Queue Status Notice */}
             {isWaiting && queue.status === 'closed' && (
               <div className="mb-4 rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-center text-xs text-rose-800">
                 <span className="font-bold">Queue Closed:</span> This queue has been closed by the business.
@@ -364,36 +502,38 @@ export default function CustomerToken() {
               </div>
             )}
 
-            {/* Status Announcement Hero */}
+            {/* Status Banner */}
             {isServing ? (
-              <div className="animate-pulse rounded-2xl border-2 border-emerald-400 bg-emerald-50 p-5 text-center shadow-lg">
-                <span className="inline-block rounded-full bg-emerald-600 px-3 py-1 text-xs font-black uppercase tracking-wider text-white">
+              <div className="rounded-2xl border-2 border-emerald-400 bg-emerald-50/90 p-5 text-center shadow-md animate-fade-up">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white">
+                  <IconMegaphone className="h-3.5 w-3.5" />
                   It&apos;s Your Turn!
                 </span>
-                <h2 className="mt-2 text-2xl font-black text-emerald-950 sm:text-3xl">
+                <h2 className="mt-2.5 text-2xl font-extrabold text-emerald-950 sm:text-3xl">
                   Proceed to {token.counterName || 'Counter 1'}
                 </h2>
-                <p className="mt-1 text-xs text-emerald-800">
-                  Staff is ready to serve you now.
+                <p className="mt-1 text-xs font-medium text-emerald-800">
+                  Counter staff is ready to serve you now.
                 </p>
               </div>
             ) : isWaiting ? (
-              <div className="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4 text-center">
-                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700">
-                  <span className="h-2 w-2 rounded-full bg-indigo-600 animate-ping" />
+              <div className="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-3.5 text-center">
+                <div className="inline-flex items-center gap-2 text-xs font-bold text-indigo-700">
+                  <span className="h-2 w-2 rounded-full bg-indigo-600 live-dot" />
                   <span>
                     {peopleAhead === 0
-                      ? "You're next in line · Live tracking active"
-                      : "You're in line · Live tracking active"}
+                      ? "You're next in line · Stay nearby"
+                      : "You're in line · Live updates active"}
                   </span>
                 </div>
               </div>
             ) : isCompleted ? (
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-center">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 text-center">
+                <IconCheckCircle className="mx-auto h-6 w-6 text-emerald-600" />
+                <div className="mt-1 text-xs font-bold uppercase tracking-wider text-emerald-800">
                   Service Completed
-                </span>
-                <p className="mt-1 text-xs text-slate-500">Thank you for visiting today!</p>
+                </div>
+                <p className="mt-1 text-xs text-slate-600">Thank you for visiting today!</p>
               </div>
             ) : isSkipped ? (
               <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-center">
@@ -401,73 +541,110 @@ export default function CustomerToken() {
                   Your Turn Was Skipped
                 </span>
                 <p className="mt-1 text-xs text-amber-700">
-                  Please approach the counter staff to have your token recalled.
+                  Please check with counter staff to have your token recalled.
                 </p>
               </div>
             ) : (
-              <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-center">
-                <span className="text-xs font-bold uppercase tracking-wider text-red-800">
+              <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-center">
+                <span className="text-xs font-bold uppercase tracking-wider text-rose-800">
                   Token Cancelled
                 </span>
               </div>
             )}
 
-            {/* Token Badge Display */}
+            {/* Token Number Showcase */}
             <div className="my-6 text-center">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Your Token Number
+              <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">
+                Your Digital Token
               </span>
-              <div className="mt-1 font-mono text-5xl font-black tracking-tight text-slate-900 sm:text-6xl">
+              <div
+                className={`mt-1.5 font-mono text-6xl font-extrabold tracking-tight text-slate-900 transition-transform duration-300 sm:text-7xl ${
+                  positionPulse ? 'scale-105 text-indigo-600' : ''
+                }`}
+              >
                 {token.tokenNumber}
               </div>
-              <p className="mt-2 text-sm font-semibold text-slate-700">
-                {token.customerName}
-              </p>
+              <p className="mt-2 text-sm font-semibold text-slate-700">{token.customerName}</p>
             </div>
 
-            {/* Live Queue Progress (Only for Waiting) */}
+            {/* Visual Queue Progress Track (Waiting & Serving) */}
+            {(isWaiting || isServing) && (
+              <div className="mb-6 rounded-2xl border border-slate-100 bg-slate-50/70 p-4">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
+                  <span>Queue Progress</span>
+                  <span className="font-mono text-indigo-600 font-bold">
+                    {isServing ? 'At Counter' : peopleAhead === 0 ? 'Next Up' : `${peopleAhead} ahead`}
+                  </span>
+                </div>
+                <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-200/80">
+                  <div
+                    className={`h-full rounded-full transition-all duration-700 ease-out ${
+                      isServing
+                        ? 'bg-emerald-500'
+                        : 'bg-gradient-to-r from-indigo-600 to-blue-500'
+                    }`}
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                </div>
+                <div className="mt-2 flex justify-between text-[10px] font-medium text-slate-400">
+                  <span>Joined</span>
+                  <span className={peopleAhead <= 1 || isServing ? 'text-indigo-600 font-bold' : ''}>
+                    Next Up
+                  </span>
+                  <span className={isServing ? 'text-emerald-600 font-bold' : ''}>Called</span>
+                </div>
+              </div>
+            )}
+
+            {/* People Ahead + Live MM:SS Countdown */}
             {isWaiting && (
-              <div className="space-y-4">
+              <div className="space-y-3.5">
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-2xl border border-slate-100 bg-slate-50/80 p-4 text-center">
-                    <span className="text-xs font-semibold text-slate-500">People Ahead</span>
-                    <div className="mt-1 font-mono text-3xl font-black text-amber-600">
+                  <div
+                    className={`rounded-2xl border p-4 text-center transition-colors duration-300 ${
+                      positionPulse
+                        ? 'border-amber-300 bg-amber-50/70'
+                        : 'border-slate-200/80 bg-slate-50/70'
+                    }`}
+                  >
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      People Ahead
+                    </span>
+                    <div className="mt-1 font-mono text-3xl font-extrabold text-amber-600 tabular-nums">
                       {peopleAhead}
                     </div>
                     <p className="mt-1 text-[11px] text-slate-500">
-                      {peopleAhead === 0 ? "You're next in line!" : `${peopleAhead} customers`}
+                      {peopleAhead === 0 ? "You're next!" : `${peopleAhead} customer${peopleAhead === 1 ? '' : 's'}`}
                     </p>
                   </div>
 
-                  <div className="rounded-2xl border border-indigo-100 bg-indigo-50/40 p-4 text-center">
-                    <span className="text-xs font-semibold text-slate-500">Estimated Wait</span>
+                  <div className="rounded-2xl border border-indigo-200/80 bg-indigo-50/50 p-4 text-center">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-indigo-700">
+                      Est. Countdown
+                    </span>
                     <div
                       data-testid="live-countdown"
-                      className="mt-1 font-mono text-3xl font-black tracking-tight text-indigo-600"
+                      className="mt-1 font-mono text-3xl font-extrabold tracking-tight text-indigo-600 tabular-nums"
                     >
                       {waitInfo.countdownText}
                     </div>
                     <p className="mt-1 text-[10px] text-slate-500">
-                      {currentlyServingCalledAt ? (
-                        <>Current: ~{waitInfo.remainingCurrentMinutes}m · Ahead: {peopleAhead} × {queue.avgServiceTime}m</>
-                      ) : (
-                        <>{peopleAhead} ahead · {queue.avgServiceTime}m / person</>
-                      )}
+                      {currentlyServingCalledAt
+                        ? `Current ~${waitInfo.remainingCurrentMinutes}m · ${peopleAhead}×${queue.avgServiceTime}m`
+                        : `${peopleAhead} ahead · ${queue.avgServiceTime}m avg`}
                     </p>
                   </div>
                 </div>
 
-                {/* Currently Serving Counter Info */}
-                <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-white p-3 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-600">
-                    Currently Serving:
-                  </span>
+                {/* Currently Serving Banner */}
+                <div className="flex items-center justify-between rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-xs">
+                  <span className="text-xs font-semibold text-slate-500">Currently Serving</span>
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-sm font-extrabold text-indigo-700">
                       {currentlyServing || 'Counter Idle'}
                     </span>
                     {currentServingCounter && (
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
+                      <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-bold text-slate-600">
                         {currentServingCounter}
                       </span>
                     )}
@@ -476,32 +653,33 @@ export default function CustomerToken() {
               </div>
             )}
 
-            {/* Sound alert switch & Chime trigger */}
+            {/* Sound Control */}
             <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4 text-xs">
-              <span className="text-slate-500">Sound notification on call</span>
+              <span className="font-medium text-slate-500">Sound chime on turn call</span>
               <button
                 type="button"
                 onClick={() => {
                   setSoundEnabled(!soundEnabled);
                   if (!soundEnabled) playChime();
                 }}
-                className={`rounded-lg px-2.5 py-1 font-bold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
                   soundEnabled
-                    ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                    : 'bg-slate-100 text-slate-500 border border-slate-200'
+                    ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                    : 'border-slate-200 bg-slate-50 text-slate-500'
                 }`}
               >
-                {soundEnabled ? '🔔 Sound On' : '🔕 Muted'}
+                {soundEnabled ? <IconVolume2 className="h-3.5 w-3.5" /> : <IconVolumeX className="h-3.5 w-3.5" />}
+                <span>{soundEnabled ? 'Sound On' : 'Muted'}</span>
               </button>
             </div>
 
-            {/* Cancel Button */}
+            {/* Leave Queue Action */}
             {isWaiting && (
-              <div className="mt-6 border-t border-slate-100 pt-4">
+              <div className="mt-4 border-t border-slate-100 pt-4 text-center">
                 <button
                   type="button"
                   onClick={() => setShowCancelModal(true)}
-                  className="w-full text-center text-xs font-bold text-slate-400 hover:text-red-600 transition"
+                  className="text-xs font-bold text-slate-400 transition hover:text-rose-600"
                 >
                   Leave Queue / Cancel My Token
                 </button>
@@ -510,22 +688,22 @@ export default function CustomerToken() {
           </div>
         </div>
 
-        {/* Desktop Push Notifications Section */}
+        {/* Desktop Push Notifications Card */}
         <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-card">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-indigo-50 text-xs text-indigo-700">
-                  🔔
+                <span className="grid h-7 w-7 place-items-center rounded-xl bg-indigo-50 text-indigo-600">
+                  {pushSubscribed ? <IconBell className="h-4 w-4" /> : <IconBellOff className="h-4 w-4" />}
                 </span>
                 <h2 className="text-sm font-extrabold text-slate-900">Desktop Notifications</h2>
                 {pushSubscribed && (
-                  <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
                     Active
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-600 leading-relaxed">
+              <p className="text-xs leading-relaxed text-slate-600">
                 Get instant desktop alerts when your turn is approaching or called—even if this tab is minimized or you are in another app.
               </p>
             </div>
@@ -565,7 +743,7 @@ export default function CustomerToken() {
 
           {pushSupported && pushPermission === 'denied' && (
             <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
-              Notifications are currently blocked in your browser settings. Click the lock or tune icon next to the address bar and allow notifications, then reload to enable desktop alerts.
+              Notifications are currently blocked in your browser settings. Allow notifications in site settings and reload to enable desktop alerts.
             </div>
           )}
 
@@ -576,7 +754,7 @@ export default function CustomerToken() {
           )}
         </div>
 
-        {/* Notification History Section */}
+        {/* In-App Notification Center */}
         <div className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-card space-y-4">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2">
@@ -600,33 +778,37 @@ export default function CustomerToken() {
           </div>
 
           {notifications.length === 0 ? (
-            <p className="py-4 text-center text-xs text-slate-400">
-              No notifications yet. Live updates will appear here automatically.
-            </p>
+            <div className="py-6 text-center">
+              <IconBell className="mx-auto h-6 w-6 text-slate-300" />
+              <p className="mt-2 text-xs text-slate-400">
+                No notifications yet. Live updates will appear here automatically.
+              </p>
+            </div>
           ) : (
             <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
               {notifications.map((n) => {
-                const badge = NOTIF_BADGE[n.type] || {
+                const meta = NOTIF_META[n.type] || {
                   label: n.type.replace(/_/g, ' '),
                   cls: 'bg-slate-100 text-slate-700 border-slate-200',
-                  icon: '•',
+                  Icon: IconBell,
                 };
+                const CatIcon = meta.Icon;
                 return (
                   <div
                     key={n.id}
                     className={`rounded-2xl border p-3.5 transition ${
                       n.isRead
-                        ? 'border-slate-100 bg-slate-50/50'
-                        : 'border-indigo-200 bg-indigo-50/40 shadow-sm'
+                        ? 'border-slate-100 bg-slate-50/60'
+                        : 'border-indigo-200 bg-indigo-50/40 shadow-xs'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${meta.cls}`}
                         >
-                          <span>{badge.icon}</span>
-                          <span>{badge.label}</span>
+                          <CatIcon className="h-3 w-3" />
+                          <span>{meta.label}</span>
                         </span>
                         {!n.isRead && (
                           <span className="h-2 w-2 rounded-full bg-indigo-600" title="Unread" />
@@ -637,17 +819,17 @@ export default function CustomerToken() {
                         <button
                           type="button"
                           onClick={() => handleMarkRead(n.id)}
-                          className="text-[10px] font-bold text-indigo-600 hover:underline shrink-0"
+                          className="shrink-0 text-[10px] font-bold text-indigo-600 hover:underline"
                         >
                           Mark read
                         </button>
                       ) : (
-                        <span className="text-[10px] font-medium text-slate-400 shrink-0">Read</span>
+                        <span className="shrink-0 text-[10px] font-medium text-slate-400">Read</span>
                       )}
                     </div>
 
                     <div className="mt-1.5 text-xs font-extrabold text-slate-900">{n.title}</div>
-                    <p className="mt-0.5 text-xs text-slate-600 leading-relaxed">{n.message}</p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-slate-600">{n.message}</p>
                     <div className="mt-1.5 text-[10px] text-slate-400">
                       {new Date(n.createdAt).toLocaleString([], {
                         month: 'short',
@@ -663,19 +845,19 @@ export default function CustomerToken() {
           )}
 
           {planCapabilities?.turnApproachingNotifications && (
-            <div className="border-t border-slate-100 pt-2.5 text-[11px] text-slate-500 flex items-center justify-between">
-              <span>Approaching turn alerts active</span>
+            <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
+              <span>Approaching turn alerts enabled</span>
               <span className="font-bold text-indigo-600">{planCapabilities.planName}</span>
             </div>
           )}
         </div>
 
-        {/* Informative helper box */}
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 text-center shadow-sm">
+        {/* Footer Info */}
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 text-center shadow-xs">
           <p className="text-xs text-slate-600">
-            Estimated wait times adjust automatically in real time as customers are served.
+            Estimated wait adjusts automatically as customers ahead are served.
           </p>
-          <div className="mt-2 text-[11px] text-slate-400">
+          <div className="mt-1.5 text-[11px] text-slate-400">
             Token generated at{' '}
             {new Date(token.createdAt).toLocaleTimeString([], {
               hour: '2-digit',
@@ -685,41 +867,17 @@ export default function CustomerToken() {
         </div>
       </div>
 
-      {/* Cancel Confirmation Modal */}
-      {showCancelModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm"
-        >
-          <div className="w-full max-w-sm rounded-2xl border border-slate-100 bg-white p-6 shadow-2xl">
-            <h3 className="text-base font-extrabold text-slate-900">Cancel Your Token?</h3>
-            <p className="mt-2 text-xs text-slate-600">
-              Are you sure you want to leave the queue? You will forfeit your position in line.
-            </p>
-            <div className="mt-6 flex justify-end gap-2">
-              <Button
-                variant="secondary"
-                size="md"
-                onClick={() => setShowCancelModal(false)}
-                disabled={cancelling}
-                className="text-xs"
-              >
-                Keep My Place
-              </Button>
-              <Button
-                variant="primary"
-                size="md"
-                onClick={handleCancelToken}
-                disabled={cancelling}
-                className="text-xs !bg-red-600 hover:!bg-red-700"
-              >
-                {cancelling ? 'Cancelling…' : 'Yes, Leave Queue'}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Cancel Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={showCancelModal}
+        title="Cancel Your Token?"
+        description="Are you sure you want to leave the queue? You will forfeit your current spot in line."
+        confirmLabel="Yes, Leave Queue"
+        cancelLabel="Keep My Place"
+        loading={cancelling}
+        onConfirm={handleCancelToken}
+        onCancel={() => !cancelling && setShowCancelModal(false)}
+      />
     </div>
   );
 }
